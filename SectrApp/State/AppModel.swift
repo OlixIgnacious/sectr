@@ -591,13 +591,17 @@ public final class AppModel {
 
     // MARK: - Cloud Providers & Cross-Location Audit
 
+    // While cloud features are off, nothing below may read or write the macOS Keychain.
+
     public func addS3Config(_ config: S3Credentials) {
+        guard FeatureFlags.cloudAuditEnabled else { return }
         s3Configs.removeAll { $0.id == config.id }
         s3Configs.append(config)
         try? KeychainStore.save(s3Configs, account: "s3-configs-list")
     }
 
     public func removeS3Config(_ config: S3Credentials) {
+        guard FeatureFlags.cloudAuditEnabled else { return }
         s3Configs.removeAll { $0.id == config.id }
         try? KeychainStore.save(s3Configs, account: "s3-configs-list")
     }
@@ -642,6 +646,7 @@ public final class AppModel {
     }
 
     public func signInGoogleDrive(clientID: String, redirectScheme: String = "com.sectr.app") {
+        guard FeatureFlags.cloudAuditEnabled else { return }
         Task {
             do {
                 let tokens = try await GoogleDriveProvider.authorizeInteractive(
@@ -657,11 +662,13 @@ public final class AppModel {
     }
 
     public func disconnectGoogleDrive() {
+        guard FeatureFlags.cloudAuditEnabled else { return }
         KeychainStore.delete(account: GoogleDriveProvider.keychainAccount)
         googleDriveTokens = nil
     }
 
     public func scanGoogleDrive() {
+        guard FeatureFlags.cloudAuditEnabled else { return }
         guard let tokens = googleDriveTokens else { return }
         cancelActiveScan()
         fsWatcher?.stop()

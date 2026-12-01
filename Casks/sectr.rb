@@ -7,7 +7,6 @@ cask "sectr" do
   desc "Fast native APFS disk analyzer, growth tracker, and menu bar utility"
   homepage "https://github.com/OlixIgnacious/sectr"
 
-  auto_updates true
   depends_on macos: ">= :sequoia"
 
   app "Sectr.app"

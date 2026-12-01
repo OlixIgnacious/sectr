@@ -2,239 +2,172 @@
 
 # Sectr
 
-**Native macOS Disk Analyzer, Growth Tracker, and Menu Bar Utility**
+**See what's filling up your Mac, and safely clear it out.**
 
 [![macOS 15+](https://img.shields.io/badge/macOS-15%2B%20(Sequoia)-000000?style=flat-square&logo=apple)](https://www.apple.com/macos/)
 [![Swift 6](https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square&logo=swift&logoColor=white)](https://swift.org)
 [![Apple Silicon](https://img.shields.io/badge/Apple%20Silicon-Native-4A5568?style=flat-square)](#)
 
-<img src="assets/screenshots/storage-sunburst.png" alt="Sectr — Spectrum Sunburst Storage Analyzer" width="900" />
+<img src="assets/screenshots/storage-sunburst.png" alt="Sectr showing disk usage as a sunburst chart" width="900" />
 
 </div>
 
-**Sectr** is a native Swift 6 and SwiftUI disk analyzer engineered specifically for Apple Silicon and APFS. It pairs a low-level Darwin `getattrlistbulk()` parallel scanner and a 48-byte arena-allocated filesystem graph with sub-millisecond `mmap` cold launches, live FSEvents patching, 120Hz `Canvas` visualizations, SQLite snapshot growth diffing, and safety-tiered developer/AI cache cleanup.
+Sectr is a fast, native Mac app that scans your disk and shows where your space went, as an interactive chart you can click into. It also lives in your menu bar, tracks how your disk grows over time, and finds leftover developer and AI files that are safe to remove.
 
 ---
 
-## Key Capabilities
+## What It Does
 
-- **48-Byte Arena Filesystem Graph:** Stores millions of entries in a flat `ContiguousArray<FileNode>` alongside a single contiguous UTF-8 filename buffer—eliminating ARC reference-counting overhead and multi-second deallocation stalls.
-- **Instant Launch via `mmap`:** Persists compacted snapshots to raw binary (`nodes.bin`, `names.bin`, `manifest.json`) and maps them read-only in **< 1 ms** (`1.9 MB` initial RSS).
-- **APFS-Accurate Local Scanning:** Scans `/System/Volumes/Data` cleanly with `ATTR_DIR_MOUNTSTATUS` boundary checks, deterministic hard-link attribution, `FSOPT_ATTR_CMN_EXTENDED` pure-clone deduplication (`ATTR_CMNEXT_CLONEID` / `ATTR_CMNEXT_PRIVATESIZE`), `SF_DATALESS` detection, and `IOPOL_MATERIALIZE_DATALESS_FILES_OFF` to guarantee zero unintended iCloud downloads.
-- **120Hz Layered `Canvas` UI:** Features an animated **Spectrum Sunburst** (`< 0.5°` `"Other"` aggregation, `O(1)` ring lookup, `O(log N)` polar hit-testing) and a **3-Level Nested Squarified Treemap** (`< 2 px` culling), isolating an `Equatable` base layer from a lightweight hover overlay plus VoiceOver support.
-- **Live `ArenaOverlay` & FSEvents Replay:** Applies deletions, Trash renames, ancestor size deltas, and 1-level directory refreshes on top of the immutable `mmap` snapshot, replaying missed `sinceWhen` history and compacting on idle.
-- **SQLite Growth Diffing (`SnapshotStore`):** Tracks scan history in WAL SQLite with bidirectional pruning thresholds so directories moving across the display threshold never generate false additions or deletions.
-- **Safety-Tiered Dev & AI Bloat Scanner (`DevBloatScanner`):** Detects package caches, build artifacts, simulators, and local LLM/diffusion weights (`Ollama`, `HuggingFace`, `DiffusionBee`, `LM Studio`), classifying targets into **Safe Cache**, **Project Artifact**, and **Caution** tiers.
-- **Persistent Menu Bar Utility:** Lightweight `MenuBarExtra` popover backed by sub-millisecond `fstatfs` polling, `SMAppService.mainApp` Launch at Login, and AC-power-aware `NSBackgroundActivityScheduler` daily scans.
+- **Fast scans.** Scans a whole Mac with millions of files in about half a minute, using little memory.
+- **Clear charts.** Explore your disk as a sunburst or a treemap. Click any folder to zoom in; hover to see its size.
+- **Accurate numbers.** Sizes match Finder. Files that share space on disk (copies and hard links) are counted once, not twice.
+- **Instant reopen.** Your last scan is saved, so the app opens with your results already there.
+- **Stays up to date.** When files are deleted or moved while Sectr is open, the chart updates without a full rescan.
+- **"What ate my disk?"** Compare today's scan with an earlier one to see which folders grew.
+- **Developer & AI cleanup.** Finds build leftovers, package caches, simulators, and downloaded AI models (Ollama, Hugging Face, LM Studio, DiffusionBee), and sorts them by how safe they are to remove.
+- **Menu bar helper.** Shows free space at a glance, can start at login, and can run a scan each day (optionally only when plugged in).
+- **Never downloads your iCloud files.** Files stored only in iCloud Drive or other cloud folders stay in the cloud while Sectr scans.
 
 ---
 
-## App Views
+## Screenshots
 
 <table>
   <tr>
     <td align="center" width="50%">
-      <strong>3-Level Nested Squarified Treemap</strong><br /><br />
-      <img src="assets/screenshots/storage-treemap.png" alt="Treemap View" />
+      <strong>Treemap view</strong><br /><br />
+      <img src="assets/screenshots/storage-treemap.png" alt="Treemap view" />
     </td>
     <td align="center" width="50%">
-      <strong>Safety-Tiered Dev &amp; AI Bloat Cleaner</strong><br /><br />
-      <img src="assets/screenshots/dev-bloat.png" alt="Dev & AI Bloat View" />
+      <strong>Developer &amp; AI cleanup</strong><br /><br />
+      <img src="assets/screenshots/dev-bloat.png" alt="Developer and AI cleanup view" />
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <strong>Snapshot Growth Diff</strong><br /><br />
-      <img src="assets/screenshots/growth-diff.png" alt="Growth Diff View" />
+      <strong>Growth over time</strong><br /><br />
+      <img src="assets/screenshots/growth-diff.png" alt="Growth comparison view" />
     </td>
     <td align="center" width="50%">
-      <strong>Menu Bar Storage Utility</strong><br /><br />
-      <img src="assets/screenshots/menubar-popover.png" alt="Menu Bar Popover" width="245" />
+      <strong>Menu bar</strong><br /><br />
+      <img src="assets/screenshots/menubar-popover.png" alt="Menu bar popover" width="245" />
     </td>
   </tr>
 </table>
 
 ---
 
-## Architecture & Engine Design
+## Install
 
-```mermaid
-flowchart TB
-    subgraph Sources["Local Telemetry & Scanning"]
-        Local["LocalAPFSScanner (getattrlistbulk + Dedicated Threads)"]
-        Telemetry["VolumeTelemetry (fstatfs + diskutil apfs + tmutil)"]
-    end
+**With Homebrew:**
 
-    subgraph Engine["SectrCore Arena Engine"]
-        Builder["FileTreeArenaBuilder (Mutex Batch Append + Dedup + Rollup + BFS Compaction)"]
-        Snapshot["DiskSnapshot (48-byte FileNode Array + UTF-8 Name Buffer)"]
-        Mmap["SnapshotPersistence (nodes.bin + names.bin + manifest.json via mmap)"]
-        Overlay["ArenaOverlay (Tombstones + Ancestor Deltas + 1-Level Subtrees)"]
-        FSE["FSEventsWatcher (Live Stream + sinceWhen Replay)"]
-    end
-
-    subgraph Intelligence["Intelligence & Actions"]
-        SQLite["SnapshotStore (WAL SQLite + Bidirectional Threshold Diffs)"]
-        Bloat["DevBloatScanner (Outermost-Only + Safety-Tiered Rules)"]
-        Search["ArenaSearch (Per-Name ASCII Fast Path + Unicode Fallback)"]
-    end
-
-    subgraph UI["SectrApp (SwiftUI + MenuBarExtra)"]
-        Model["AppModel & MenuBarMonitor"]
-        Canvas["Equatable Base Canvas (Sunburst / Treemap) + Isolated Hover Overlay"]
-        Views["SidebarList, CollectorDrawer, SnapshotDiff, DevBloat"]
-    end
-
-    Local --> Builder
-    Telemetry --> Local
-    Builder --> Snapshot
-    Snapshot <--> Mmap
-    Snapshot --> Overlay
-    FSE --> Overlay
-    Overlay --> Search
-    Overlay --> Bloat
-    Snapshot --> SQLite
-    Overlay --> Model
-    SQLite --> Model
-    Bloat --> Model
-    Search --> Model
-    Model --> Canvas
-    Model --> Views
+```bash
+brew install --cask OlixIgnacious/tap/sectr
 ```
 
-<details>
-<summary><strong>48-Byte <code>FileNode</code> Memory Layout &amp; Build Pipeline</strong></summary>
+**Or download it:** get the latest `.dmg` from [GitHub Releases](https://github.com/OlixIgnacious/sectr/releases), open it, and drag Sectr to your Applications folder.
 
-`FileNode` fields are ordered largest-first (`MemoryLayout<FileNode>.stride == 48`) so contiguous arrays pack with zero alignment waste:
+### Give Sectr Full Disk Access
 
-| Field | Type | Size | Purpose |
-| :--- | :--- | :--- | :--- |
-| `allocatedSize` | `UInt64` | 8 B | Physical blocks on disk (hard-link & pure-clone adjusted) |
-| `logicalSize` | `UInt64` | 8 B | Apparent byte length (`ATTR_FILE_DATALENGTH`) |
-| `parentIdx` | `Int32` | 4 B | Parent node index (`-1` for root) |
-| `firstChildIdx` | `Int32` | 4 B | Contiguous child range start (`-1` if leaf) |
-| `childCount` | `Int32` | 4 B | Number of direct children |
-| `nameOffset` | `UInt32` | 4 B | Byte offset into contiguous UTF-8 name buffer |
-| `descendantCount` | `UInt32` | 4 B | Total recursive descendants |
-| `modTime` | `UInt32` | 4 B | Coarse Unix timestamp for age shading |
-| `reserved` | `UInt32` | 4 B | Reserved / alignment pad |
-| `nameLength` | `UInt16` | 2 B | UTF-8 byte length |
-| `flags` | `NodeFlags` | 2 B | `isDirectory`, `isSymlink`, `isHardLinkDup`, `isDataless`, `isDatalessDir`, `isCompressed`, `isInaccessible`, `isHidden`, `isVirtual`, `isDevBloat` |
+To measure your whole disk, Sectr needs Full Disk Access. Without it, Sectr skips the folders macOS keeps private, so your totals will look smaller than they really are.
 
-```mermaid
-flowchart LR
-    A["Worker Threads collect full dir via getattrlistbulk"] --> B["Single Mutex append per directory"]
-    B --> C["Deterministic Hard-Link & Clone Attribution"]
-    C --> D["Reverse-Linear Bottom-Up Rollup"]
-    D --> E["BFS Compaction + Size Sort (Name Tie-Break)"]
-    E --> F["Immutable DiskSnapshot + Remap Table"]
-```
-
-</details>
+1. Open **System Settings → Privacy & Security → Full Disk Access**. (Sectr has a button that takes you there.)
+2. Turn on **Sectr**, then quit and reopen it.
 
 ---
 
-## Observed Benchmarks
+## Cleaning Up Safely
 
-Measured on Apple Silicon (`arm64-apple-macosx27.2.0`) running a Release build of `sectr-bench` on `/Applications` (`555,251` nodes: `69,000` directories, `486,251` files, `33.92 GB` allocated / `40.63 GB` logical):
+Sectr never deletes anything on its own. Items you choose go into a review list first, and nothing is removed until you confirm.
 
-| Metric | Observed Result |
+| What it finds | Safety level | What happens |
+| :--- | :--- | :--- |
+| Xcode build caches, old device support files | **Safe** | Moved to the Trash |
+| Package caches (npm, pnpm, pip, Gradle, CocoaPods, Cargo, Playwright…) | **Safe** | Moved to the Trash |
+| Project folders like `node_modules`, `.venv`, `target` | **Project files** | Moved to the Trash. Shows how long since you last used the project. Only listed when the project itself is found next to them. |
+| Xcode Archives | **Caution** | Left alone by default. They're needed to read crash reports from apps you've shipped. |
+| Unused simulators, Homebrew downloads | **Caution / Safe** | Cleaned with the tool's own cleanup command |
+| Docker | **Caution** | Cleaned with Docker's own command, never by deleting its files |
+| AI models (Ollama, Hugging Face, LM Studio, DiffusionBee…) | **Caution / Safe** | Removed one model at a time, using the app's own command where there is one, or shown in Finder |
+
+**Good to know:** files moved to the Trash still take up space until you empty it. And if Time Machine has recent local snapshots, macOS may keep the space reserved for a while after you delete things.
+
+### Your privacy
+
+- **No permission pop-ups.** If you haven't given Full Disk Access, Sectr simply skips private folders (Desktop, Documents, Downloads, Mail, Messages, Photos, external drives and so on) instead of asking for each one.
+- **Everything stays on your Mac.** Scans and history are stored locally.
+- **Cloud features are off in this version.** Google Drive and S3 support are still being built. Until they're turned on, Sectr doesn't connect to any cloud account and doesn't store anything in your Keychain.
+
+---
+
+## Speed
+
+Measured on one Apple Silicon Mac. Your results will depend on how many files you have.
+
+| Test | Result |
 | :--- | :--- |
-| **Worker Sweep (`4 / 8 / 16 / 32` threads)** | `5.032 s` (`4w`) · **`4.448 s` (`8w`, optimal)** · `5.027 s` (`16w`) · `5.302 s` (`32w`) |
-| **Peak / Current RSS (`8` workers)** | **`102.7 MB`** |
-| **Binary Snapshot Save** | **`21.4 ms`** |
-| **Cold `mmap` Snapshot Load** | **`0.983 ms`** (`1.9 MB` initial RSS) |
-| **Per-Name Search (`555,251` nodes)** | **`10.78 ms`** (`"Xcode"`) · **`16.98 ms`** (`"Swift"`) |
-| **Full Macintosh HD Scan (`8` workers)** | **`3,166,828` nodes (`469.41 GB` allocated) in `33.719 s`** (`383.9 MB` RSS, `10.21 GB` clones deduped) |
-| **Unit & Fixture Suite (`swift test`)** | **20 tests across 7 suites passed in `0.246 s`** |
+| Scan the entire Mac (3.2 million files, 469 GB) | **34 seconds**, using 384 MB of memory |
+| Scan `/Applications` (555,000 files, 34 GB) | **4.4 seconds**, using 103 MB of memory |
+| Reopen a saved scan | **under 1 millisecond** |
+| Search 555,000 file names | **11–17 milliseconds** |
 
 ---
 
-## Cleanup Safety & Permissions
+## For Developers
 
-### Dev & Local AI Cleanup Rules (`DevBloatScanner`)
+You'll need macOS 15 or later and Xcode 16 or later.
 
-Matches outermost directories only (expanding `DerivedData`, `iOS DeviceSupport`, HuggingFace `models--*`, and Android `.avd` per item), verifies sibling project manifests (`package.json`, `Cargo.toml`, `pyproject.toml`), skips `.Trash` and `SF_DATALESS` entries, and enforces safety tiers:
-
-| Target | Verification / Scope | Safety Tier | Action Type |
-| :--- | :--- | :--- | :--- |
-| Xcode `DerivedData/*`, `iOS DeviceSupport/*` | Per-project / per-device subfolders | **Safe Cache** | **Stage in Collector** (batch-stageable) |
-| `.npm`, `.pnpm-store`, `.gradle/caches`, `.android/cache`, `pip`/`uv`, `ms-playwright`, CocoaPods, Cargo cache | Known package cache paths | **Safe Cache** | **Stage in Collector** (batch-stageable) |
-| `node_modules`, `.venv`, `target` | Sibling `package.json` / Python manifest / `Cargo.toml` | **Project Artifact** | **Stage in Collector** (displays idle age) |
-| Xcode `Archives` | `.../Developer/Xcode/Archives` | **Caution** | **Excluded by default** (preserves dSYMs) |
-| `CoreSimulator`, Homebrew | `.../CoreSimulator`, `.../Caches/Homebrew` | **Caution / Safe** | **CLI** (`xcrun simctl delete unavailable`, `brew cleanup --prune=all`) |
-| Docker Desktop | `.../com.docker.docker/Data` | **Caution** | **CLI** (`docker system prune -f`) |
-| Ollama, HuggingFace, DiffusionBee, LM Studio, Torch/InsightFace | Per-model & cache rules | **Caution / Safe** | **`ollama rm <model>`**, **Stage**, or **Reveal** |
-
-### Privacy, TCC & Zero-Materialization Guarantees
-
-- **Non-Intrusive TCC Compliance:** Uses an initial Full Disk Access probe (`Permissions.hasFullDiskAccess()`). When FDA is not granted, Sectr skips TCC-protected user containers (`Desktop`, `Documents`, `Downloads`, `Containers`, `Mail`, `Messages`, `Photos Library`, `/Volumes/*`, etc.) instead of triggering system permission dialogs.
-- **Zero Cloud Downloads:** Every scanning and hashing thread enforces `IOPOL_MATERIALIZE_DATALESS_FILES_OFF` so iCloud Drive and File Provider items remain evicted and never trigger background downloads.
-
----
-
-## Project Structure
-
-```text
-sectr/
-├── Package.swift                        # SectrCore library, sectr-bench CLI, SectrCoreTests
-├── Sources/
-│   ├── SectrCore/
-│   │   ├── Arena/                       # FileNode (48 B), FileTreeArena, mmap Persistence, Overlay, Search
-│   │   ├── Scanner/                     # LocalAPFSScanner, VolumeTelemetry, FSEventsWatcher
-│   │   ├── Intelligence/                # SnapshotStore (SQLite), DevBloatScanner, CrossAuditEngine*
-│   │   ├── Cloud/                       # Experimental Google Drive & S3 SigV4 modules*
-│   │   └── System/                      # Permissions (FDA probe), FileActions, PowerTelemetry
-│   └── SectrCLI/                        # sectr-bench & --probe-clones diagnostics
-├── SectrApp/                            # macOS 15+ SwiftUI App + MenuBarExtra target
-│   ├── SectrApp.swift                   # Main Window, MenuBarExtra & --capture-views runner
-│   ├── State/                           # AppModel, MenuBarMonitor
-│   └── Views/                           # SunburstCanvas, TreemapCanvas, Sidebar, Collector, Diff, Bloat
-├── Sectr.xcodeproj/                     # Xcode project linking local SectrCore package
-├── Tests/SectrCoreTests/                # Swift Testing suite (7 suites, 20 tests)
-├── assets/screenshots/                  # Documentation screenshots
-├── Casks/sectr.rb                       # Homebrew Tap cask definition
-└── scripts/notarize.sh                  # Developer ID archive, codesign, notarytool & .dmg script
-```
-
-<sup>* `Cloud/` and `CrossAuditEngine` remain in `SectrCore` (covered by unit tests) and are hidden in the v1.0 UI (`FeatureFlags.cloudAuditEnabled = false`).</sup>
-
----
-
-## Building, Testing & Distribution
-
-**Requirements:** macOS 15+ (Sequoia or later) and Xcode 16+ / Swift 6.
-
-### Run Unit & Integration Tests
+### Run the tests
 
 ```bash
 swift test
 ```
 
-### Build & Run `sectr-bench`
+The tests create real sample files (copies, hard links, compressed and unreadable files) and check that Sectr's totals match macOS's own `du` tool.
+
+### Try the scanner from the command line
+
+`sectr-bench` runs the scanner without the app and reports timing and memory use.
 
 ```bash
 swift build -c release --product sectr-bench
-.build/release/sectr-bench /Applications --workers 8 --search Xcode
-.build/release/sectr-bench --probe-clones
+.build/release/sectr-bench /Applications --search Xcode
+.build/release/sectr-bench --macintosh-hd
 ```
 
-### Build `Sectr.app`
+| Option | What it does |
+| :--- | :--- |
+| `<folder>` or `--macintosh-hd` | What to scan: a folder, or your whole Mac. Defaults to the current folder. |
+| `--workers <N>` | How many scans to run at once (default 8). |
+| `--search <text>` | Time a file-name search after the scan. |
+| `--save-snapshot <folder>` | Save the scan so it can be reopened later. |
+| `--load-mmap <folder>` | Reopen a saved scan instead of scanning. |
+| `--background` | Scan slowly in the background, like the app's daily scan. |
+| `--no-clones` | Don't check for files that share space on disk. |
+| `--probe-clones` | Run a quick check of how macOS reports shared files, then exit. |
+
+> The command-line tool uses your Terminal's Full Disk Access, not Sectr's. Give Terminal access too if you want to scan private folders.
+
+### Build the app
 
 ```bash
-xcodebuild -project Sectr.xcodeproj \
-  -scheme Sectr \
-  -configuration Release \
-  -destination 'platform=macOS' \
-  build
+xcodebuild -project Sectr.xcodeproj -scheme Sectr -configuration Release -destination 'platform=macOS' build
 ```
 
-### Build, Sign & Notarize Release `.dmg`
+### Make a release
 
-```bash
-DEVELOPER_ID="Developer ID Application: Your Name (TEAMID)" \
-NOTARY_PROFILE="sectr-notary" \
-./scripts/notarize.sh
+Create a GitHub release for the new version (like `v1.0.1`). Pushing that version tag runs [the release workflow](.github/workflows/release-macos.yml), which tests and builds the app, signs it and has Apple check it (notarization) when the signing secrets are set up, attaches the download files to the release, and updates the Homebrew tap.
+
+To build a signed release on your own Mac instead, run `./scripts/notarize.sh`. The comments at the top of the script explain the settings it needs.
+
+### Project layout
+
+```text
+sectr/
+├── Sources/SectrCore/     # The scanner, file tree, search, history, and cleanup rules
+├── Sources/SectrCLI/      # The sectr-bench command-line tool
+├── SectrApp/              # The Mac app and menu bar helper
+├── Tests/SectrCoreTests/  # Tests
+├── Casks/sectr.rb         # Homebrew install recipe
+└── scripts/notarize.sh    # Builds and signs a release on your Mac
 ```
-
-Automated tagged releases (`v*`) are configured in [release-macos.yml](.github/workflows/release-macos.yml), and the Homebrew cask template is available in [Casks/sectr.rb](Casks/sectr.rb).
