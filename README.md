@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="assets/sectr-logo.png" alt="Sectr Logo" width="128" />
+
 # Sectr
 
 **See what's filling up your Mac, and safely clear it out.**

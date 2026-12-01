@@ -1,6 +1,6 @@
 cask "sectr" do
   version "1.0.0"
-  sha256 "5ed6250a1a38226abd30aed3cbf237081f3c4d627bd0657da94a7493e57c6209"
+  sha256 "6452e7ef406565d3be6464350e143428dc9e641c5abfe65ab8aa5e7d3a4a5cd0"
 
   url "https://github.com/OlixIgnacious/sectr/releases/download/v#{version}/Sectr-macOS-v#{version}.zip"
   name "Sectr"
