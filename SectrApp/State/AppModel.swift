@@ -66,6 +66,7 @@ public final class AppModel {
     public var storedScans: [StoredScanRecord] = []
     public var diffReport: SnapshotDiffReport?
     public var devBloatFindings: [DevBloatFinding] = []
+    public var ollamaModels: [OllamaModelEntry] = []
     public var latestGrowthHeadline: String?
     public var cliCleanupResult: CLICleanupResult?
 
@@ -409,6 +410,7 @@ public final class AppModel {
             }
 
             collectorItems.removeAll { trashedSet.contains($0.diskPath) }
+            refreshDevBloat()
             lastActionMessage = result.advisoryMessage
         }
     }
@@ -527,13 +529,43 @@ public final class AppModel {
     public func refreshDevBloat() {
         guard let overlay else {
             devBloatFindings = []
+            ollamaModels = []
             return
         }
         Task.detached(priority: .utility) { [weak self] in
             let findings = DevBloatScanner.scan(overlay: overlay)
+            let hasOllama = findings.contains { $0.ruleName == "Ollama Local Models" }
+            let models = hasOllama ? await DevBloatScanner.fetchOllamaModels() : []
             await MainActor.run { [weak self] in
                 self?.devBloatFindings = findings
+                self?.ollamaModels = models
             }
+        }
+    }
+
+    public func isStagedInCollector(_ diskPath: String) -> Bool {
+        collectorItems.contains { $0.diskPath == diskPath }
+    }
+
+    public func stageAllSafeCaches() {
+        let safeItems = devBloatFindings.filter {
+            !$0.excludedByDefault && $0.safetyTier == .safeCache && $0.action == .trash
+        }
+        for item in safeItems {
+            stageInCollector(item.ref)
+        }
+    }
+
+    public func removeOllamaModel(_ modelName: String) {
+        guard let exe = DevBloatScanner.resolveToolPath(candidates: [
+            "/usr/local/bin/ollama",
+            "/opt/homebrew/bin/ollama",
+            "/Applications/Ollama.app/Contents/Resources/ollama"
+        ]) else { return }
+        Task {
+            let res = await DevBloatScanner.runCLICleanup(executablePath: exe, arguments: ["rm", modelName])
+            self.cliCleanupResult = res
+            self.ollamaModels = await DevBloatScanner.fetchOllamaModels()
         }
     }
 

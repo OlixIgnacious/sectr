@@ -50,7 +50,8 @@ public struct SnapshotDiffView: View {
                         }
                     }
                     .pickerStyle(.segmented)
-                    .frame(width: 220)
+                    .labelsHidden()
+                    .fixedSize()
                 }
                 .font(.caption)
                 .padding(.horizontal, 12)

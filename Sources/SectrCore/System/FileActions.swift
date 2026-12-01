@@ -24,32 +24,43 @@ public struct TrashActionResult: Sendable {
 }
 
 public enum FileActions {
-    /// Moves the specified local paths to the user's Trash via `NSWorkspace.shared.recycle`.
-    /// Reminds the caller that Trash holds space until emptied (and local APFS snapshots may retain freed blocks).
+    /// Moves the specified local paths to the user's Trash.
+    /// Uses `FileManager.default.trashItem` directly (thread-safe, zero Finder AppleEvent dependency),
+    /// falling back to `@MainActor NSWorkspace.shared.recycle` if Finder authorization is needed.
     public static func moveToTrash(paths: [String]) async -> TrashActionResult {
-        let urls = paths.map { URL(fileURLWithPath: $0) }
         let beforeCap = VolumeTelemetry.statfsCapacity(path: "/")
         let snapshots = VolumeTelemetry.localSnapshotNames(mountPoint: "/")
 
         var trashed: [URL] = []
         var failed: [(String, String)] = []
 
-        for url in urls {
+        for rawPath in paths {
+            // Prefer canonical firmlinked user path (e.g. /Users/... instead of /System/Volumes/Data/Users/...)
+            // when it resolves to the same item, falling back to rawPath if needed.
+            let candidatePath: String
+            if rawPath.hasPrefix("/System/Volumes/Data/") {
+                let stripped = String(rawPath.dropFirst("/System/Volumes/Data".count))
+                candidatePath = FileManager.default.fileExists(atPath: stripped) ? stripped : rawPath
+            } else {
+                candidatePath = rawPath
+            }
+            let url = URL(fileURLWithPath: candidatePath)
+
             do {
-                let recycledURL: URL = try await withCheckedThrowingContinuation { continuation in
-                    NSWorkspace.shared.recycle([url]) { newURLs, error in
-                        if let error {
-                            continuation.resume(throwing: error)
-                        } else if let dest = newURLs[url] {
-                            continuation.resume(returning: dest)
-                        } else {
-                            continuation.resume(returning: url)
-                        }
-                    }
-                }
-                trashed.append(recycledURL)
+                let destURL: URL = try await Task.detached(priority: .userInitiated) {
+                    var resulting: NSURL?
+                    try FileManager.default.trashItem(at: url, resultingItemURL: &resulting)
+                    return (resulting as URL?) ?? url
+                }.value
+                trashed.append(destURL)
             } catch {
-                failed.append((url.path, error.localizedDescription))
+                // Fallback to MainActor NSWorkspace.shared.recycle (can invoke Finder/auth UI for /Applications).
+                do {
+                    let recycledURL = try await recycleOnMainActor(url: url)
+                    trashed.append(recycledURL)
+                } catch let fallbackError {
+                    failed.append((rawPath, fallbackError.localizedDescription))
+                }
             }
         }
 
@@ -60,10 +71,15 @@ public enum FileActions {
             nil
         }
 
-        var notes: [String] = [
-            "Moved \(trashed.count) item(s) to Trash. Disk space is not freed until you empty the Trash."
-        ]
-        if !snapshots.isEmpty {
+        var notes: [String] = []
+        if !trashed.isEmpty {
+            notes.append("Moved \(trashed.count) item(s) to Trash. Disk space is not freed until you empty the Trash.")
+        }
+        if !failed.isEmpty {
+            let firstErr = failed[0].1
+            notes.append("Could not move \(failed.count) item(s) to Trash: \(firstErr)")
+        }
+        if !trashed.isEmpty && !snapshots.isEmpty {
             notes.append(
                 "\(snapshots.count) local Time Machine snapshot(s) are present; APFS snapshots retain deleted blocks until they expire, even after emptying Trash."
             )
@@ -76,6 +92,19 @@ public enum FileActions {
             localSnapshotCount: snapshots.count,
             advisoryMessage: notes.joined(separator: " ")
         )
+    }
+
+    @MainActor
+    private static func recycleOnMainActor(url: URL) async throws -> URL {
+        try await withCheckedThrowingContinuation { continuation in
+            NSWorkspace.shared.recycle([url]) { newURLs, error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else {
+                    continuation.resume(returning: newURLs.values.first ?? url)
+                }
+            }
+        }
     }
 
     /// Evicts a downloaded iCloud Drive / File Provider local copy back to the cloud without deleting the remote file.

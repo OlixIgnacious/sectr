@@ -209,4 +209,21 @@ struct LocalScannerTests {
         #expect(Permissions.shouldSkipWithoutFDA(fullDiskPath: "/Volumes/ExternalUSB", skipPaths: skip))
         #expect(!Permissions.shouldSkipWithoutFDA(fullDiskPath: "/Users/alice/Projects", skipPaths: skip))
     }
+
+    @Test("FileActions.moveToTrash moves file to Trash and removes original")
+    func moveToTrashTest() async throws {
+        let tmpFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("sectr-trash-unit-\(UUID().uuidString).txt")
+        try Data("hello".utf8).write(to: tmpFile)
+        #expect(FileManager.default.fileExists(atPath: tmpFile.path))
+
+        let result = await FileActions.moveToTrash(paths: [tmpFile.path])
+        #expect(result.failedPaths.isEmpty)
+        #expect(result.trashedURLs.count == 1)
+        #expect(!FileManager.default.fileExists(atPath: tmpFile.path))
+
+        for url in result.trashedURLs {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
 }

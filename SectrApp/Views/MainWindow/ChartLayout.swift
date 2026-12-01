@@ -245,7 +245,7 @@ public struct SunburstLayout: Equatable {
     }
 }
 
-// MARK: - Squarified Treemap Layout (< 2px Culling)
+// MARK: - Recursive Squarified Treemap Layout (< 2px Culling)
 
 public struct TreemapRect: Equatable, Identifiable, Sendable {
     public let id: String
@@ -254,12 +254,17 @@ public struct TreemapRect: Equatable, Identifiable, Sendable {
     public let size: UInt64
     public let shareOfRoot: Double
     public let rect: CGRect
+    public let depth: Int
+    public let isHeaderOnly: Bool
     public let isDirectory: Bool
     public let isOther: Bool
     public let fillColor: Color
 }
 
 public struct TreemapLayout: Equatable {
+    public static let maxDepth = 3
+    public static let headerHeight: CGFloat = 18
+
     public let key: ChartLayoutKey
     public let canvasSize: CGSize
     public let rects: [TreemapRect]
@@ -283,100 +288,190 @@ public struct TreemapLayout: Equatable {
             showLogicalSizes ? overlay.effectiveLogicalSize(of: ref) : overlay.effectiveAllocatedSize(of: ref)
         }
 
-        let bounds = CGRect(origin: .zero, size: canvasSize).insetBy(dx: 8, dy: 8)
-        let children = overlay.children(of: zoomRoot, sortedByEffectiveSize: true)
-        guard bounds.width > 8, bounds.height > 8, !children.isEmpty else {
-            return TreemapLayout(key: key, canvasSize: canvasSize, rects: [])
-        }
-
-        var items: [(ref: NodeRef?, name: String, size: UInt64, node: FileNode?)] = []
-        var total: UInt64 = 0
-        for child in children {
-            let sz = sizeOf(child)
-            if sz > 0 {
-                items.append((child, overlay.name(of: child), sz, overlay.node(at: child)))
-                total &+= sz
-            }
-        }
-        guard total > 0 else {
+        let bounds = CGRect(origin: .zero, size: canvasSize).insetBy(dx: 6, dy: 6)
+        let rootTotal = sizeOf(zoomRoot)
+        guard bounds.width > 12, bounds.height > 12, rootTotal > 0 else {
             return TreemapLayout(key: key, canvasSize: canvasSize, rects: [])
         }
 
         var out: [TreemapRect] = []
-        var remainingRect = bounds
-        var remainingTotal = Double(total)
-        var otherBytes: UInt64 = 0
-        var otherCount = 0
+        out.reserveCapacity(256)
 
-        for (index, item) in items.enumerated() {
-            let fraction = Double(item.size) / max(1.0, remainingTotal)
-            let horizontal = remainingRect.width >= remainingRect.height
-            let sliceRect: CGRect
-            if horizontal {
-                let w = remainingRect.width * fraction
-                if w < 2.0 {
-                    otherBytes &+= item.size
-                    otherCount += 1
-                    continue
+        func layoutChildren(
+            of parentRef: NodeRef,
+            in rect: CGRect,
+            depth: Int,
+            hueBase: Double
+        ) {
+            let children = overlay.children(of: parentRef, sortedByEffectiveSize: true)
+            var items: [(ref: NodeRef?, name: String, size: UInt64, node: FileNode?, isOther: Bool)] = []
+            var total: UInt64 = 0
+            for child in children {
+                let sz = sizeOf(child)
+                if sz > 0 {
+                    items.append((child, overlay.name(of: child), sz, overlay.node(at: child), false))
+                    total &+= sz
                 }
-                sliceRect = CGRect(x: remainingRect.minX, y: remainingRect.minY, width: w, height: remainingRect.height)
-                remainingRect = CGRect(x: remainingRect.minX + w, y: remainingRect.minY, width: max(0, remainingRect.width - w), height: remainingRect.height)
-            } else {
-                let h = remainingRect.height * fraction
-                if h < 2.0 {
-                    otherBytes &+= item.size
-                    otherCount += 1
-                    continue
-                }
-                sliceRect = CGRect(x: remainingRect.minX, y: remainingRect.minY, width: remainingRect.width, height: h)
-                remainingRect = CGRect(x: remainingRect.minX, y: remainingRect.minY + h, width: remainingRect.width, height: max(0, remainingRect.height - h))
             }
-            remainingTotal -= Double(item.size)
+            guard total > 0, !items.isEmpty else { return }
 
-            out.append(
-                TreemapRect(
-                    id: "\(item.ref!.arenaID)-\(item.ref!.index)",
-                    ref: item.ref,
-                    name: item.name,
-                    size: item.size,
-                    shareOfRoot: Double(item.size) / Double(total),
-                    rect: sliceRect.insetBy(dx: 1, dy: 1),
-                    isDirectory: item.node?.isDirectory ?? false,
-                    isOther: false,
-                    fillColor: ChartPalette.color(
-                        depth: 0,
-                        siblingIndex: index,
-                        angleFraction: Double(index) / Double(max(1, items.count)),
-                        mode: colorMode,
-                        flags: item.node?.flags ?? [],
-                        modTime: item.node?.modTime ?? 0,
-                        isOther: false
+            // Collapse tiny tail items (< 0.3% of rect area or < 2 px equivalent) into "Other"
+            let area = Double(rect.width * rect.height)
+            var kept: [(ref: NodeRef?, name: String, size: UInt64, node: FileNode?, isOther: Bool)] = []
+            var otherBytes: UInt64 = 0
+            var otherCount = 0
+            for item in items {
+                let frac = Double(item.size) / Double(total)
+                if area * frac < 28.0 && kept.count >= 6 {
+                    otherBytes &+= item.size
+                    otherCount += 1
+                } else {
+                    kept.append(item)
+                }
+            }
+            if otherBytes > 0 {
+                kept.append((nil, "Other (\(otherCount) items)", otherBytes, nil, true))
+            }
+
+            let rectsForItems = squarify(
+                sizes: kept.map { Double($0.size) },
+                bounds: rect
+            )
+
+            for (idx, item) in kept.enumerated() {
+                guard idx < rectsForItems.count else { break }
+                let tileRect = rectsForItems[idx].insetBy(dx: 1.0, dy: 1.0)
+                guard tileRect.width >= 2.0, tileRect.height >= 2.0 else { continue }
+
+                let isDir = item.node?.isDirectory ?? false
+                let isVirt = item.node?.isVirtual ?? false
+                let frac = (Double(idx) + 0.5) / Double(max(1, kept.count))
+                let angleFrac = depth == 0 ? frac : (hueBase + (frac - 0.5) * 0.16)
+
+                let color = ChartPalette.color(
+                    depth: depth,
+                    siblingIndex: idx,
+                    angleFraction: angleFrac,
+                    mode: colorMode,
+                    flags: item.node?.flags ?? [],
+                    modTime: item.node?.modTime ?? 0,
+                    isOther: item.isOther
+                )
+
+                let canRecurse = isDir && !isVirt && !item.isOther &&
+                    (depth + 1) < maxDepth &&
+                    tileRect.width >= 48 &&
+                    tileRect.height >= 38 &&
+                    item.ref != nil &&
+                    !overlay.children(of: item.ref!, sortedByEffectiveSize: false).isEmpty
+
+                let idStr = item.ref.map { "\(depth)-\($0.arenaID)-\($0.index)" } ?? "other-\(depth)-\(parentRef.index)-\(idx)"
+
+                out.append(
+                    TreemapRect(
+                        id: idStr,
+                        ref: item.ref,
+                        name: item.name,
+                        size: item.size,
+                        shareOfRoot: Double(item.size) / Double(rootTotal),
+                        rect: tileRect,
+                        depth: depth,
+                        isHeaderOnly: canRecurse,
+                        isDirectory: isDir,
+                        isOther: item.isOther,
+                        fillColor: color
                     )
                 )
-            )
+
+                if canRecurse, let childRef = item.ref {
+                    let innerRect = CGRect(
+                        x: tileRect.minX + 2,
+                        y: tileRect.minY + headerHeight,
+                        width: max(0, tileRect.width - 4),
+                        height: max(0, tileRect.height - headerHeight - 2)
+                    )
+                    if innerRect.width >= 12 && innerRect.height >= 12 {
+                        layoutChildren(of: childRef, in: innerRect, depth: depth + 1, hueBase: angleFrac)
+                    }
+                }
+            }
         }
 
-        if otherBytes > 0 && remainingRect.width >= 2 && remainingRect.height >= 2 {
-            out.append(
-                TreemapRect(
-                    id: "treemap-other",
-                    ref: nil,
-                    name: "Other (\(otherCount) items)",
-                    size: otherBytes,
-                    shareOfRoot: Double(otherBytes) / Double(total),
-                    rect: remainingRect.insetBy(dx: 1, dy: 1),
-                    isDirectory: false,
-                    isOther: true,
-                    fillColor: ChartPalette.color(depth: 0, siblingIndex: items.count, angleFraction: 0.9, mode: colorMode, flags: [], modTime: 0, isOther: true)
-                )
-            )
-        }
-
+        layoutChildren(of: zoomRoot, in: bounds, depth: 0, hueBase: 0.0)
         return TreemapLayout(key: key, canvasSize: canvasSize, rects: out)
     }
 
+    /// Standard Bruls-Huizing-van Wijk squarified treemap layout keeping aspect ratios close to 1:1.
+    private static func squarify(sizes: [Double], bounds: CGRect) -> [CGRect] {
+        let total = sizes.reduce(0, +)
+        guard total > 0, bounds.width > 0, bounds.height > 0 else { return [] }
+        let totalArea = Double(bounds.width * bounds.height)
+        let normalizedAreas = sizes.map { ($0 / total) * totalArea }
+
+        var result = [CGRect](repeating: .zero, count: sizes.count)
+        var remaining = bounds
+        var row: [(index: Int, area: Double)] = []
+
+        func worstAspect(row: [(index: Int, area: Double)], shortSide: Double) -> Double {
+            guard !row.isEmpty, shortSide > 0 else { return .infinity }
+            let sum = row.reduce(0.0) { $0 + $1.area }
+            let maxA = row.map(\.area).max() ?? 0
+            let minA = row.map(\.area).min() ?? 0
+            guard minA > 0 else { return .infinity }
+            let s2 = shortSide * shortSide
+            let sum2 = sum * sum
+            return max((s2 * maxA) / sum2, sum2 / (s2 * minA))
+        }
+
+        func layoutRow(_ row: [(index: Int, area: Double)], in rect: inout CGRect) {
+            let sum = row.reduce(0.0) { $0 + $1.area }
+            guard sum > 0 else { return }
+            let horizontalSplit = rect.width >= rect.height // fill left strip along height when wide
+            if horizontalSplit {
+                let stripW = CGFloat(sum / Double(max(0.001, rect.height)))
+                var y = rect.minY
+                for item in row {
+                    let h = CGFloat(item.area / max(0.001, Double(stripW)))
+                    result[item.index] = CGRect(x: rect.minX, y: y, width: stripW, height: h)
+                    y += h
+                }
+                rect = CGRect(x: rect.minX + stripW, y: rect.minY, width: max(0, rect.width - stripW), height: rect.height)
+            } else {
+                let stripH = CGFloat(sum / Double(max(0.001, rect.width)))
+                var x = rect.minX
+                for item in row {
+                    let w = CGFloat(item.area / max(0.001, Double(stripH)))
+                    result[item.index] = CGRect(x: x, y: rect.minY, width: w, height: stripH)
+                    x += w
+                }
+                rect = CGRect(x: rect.minX, y: rect.minY + stripH, width: rect.width, height: max(0, rect.height - stripH))
+            }
+        }
+
+        for (i, area) in normalizedAreas.enumerated() {
+            let shortSide = Double(min(remaining.width, remaining.height))
+            if row.isEmpty {
+                row.append((i, area))
+            } else {
+                let currentWorst = worstAspect(row: row, shortSide: shortSide)
+                let nextWorst = worstAspect(row: row + [(i, area)], shortSide: shortSide)
+                if nextWorst <= currentWorst {
+                    row.append((i, area))
+                } else {
+                    layoutRow(row, in: &remaining)
+                    row = [(i, area)]
+                }
+            }
+        }
+        if !row.isEmpty {
+            layoutRow(row, in: &remaining)
+        }
+        return result
+    }
+
     public func hitTest(point: CGPoint) -> TreemapRect? {
-        rects.first(where: { $0.rect.contains(point) })
+        // Search in reverse (deepest nested children appear after their parent container)
+        rects.last(where: { $0.rect.contains(point) })
     }
 }
 

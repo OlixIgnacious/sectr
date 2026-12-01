@@ -53,7 +53,7 @@ public struct SunburstCanvasView: View {
         GeometryReader { geo in
             let size = geo.size
             ZStack {
-                // Base layer: Equatable view with zero hover state so SwiftUI caches the Canvas bitmap/paths.
+                // Base layer: Equatable view with zero hover state so SwiftUI caches the static rings.
                 SunburstBaseLayerView(
                     layout: layout,
                     centerTitle: centerTitle,
@@ -62,22 +62,29 @@ public struct SunburstCanvasView: View {
                 )
                 .equatable()
                 .id(zoomRoot)
-                .transition(.scale(scale: 0.96).combined(with: .opacity))
+                .transition(.scale(scale: 0.94).combined(with: .opacity))
 
-                // Isolated 120Hz hover highlight + HUD overlay
+                // Isolated 120Hz hover highlight + radial lift + HUD overlay
                 SunburstHoverOverlayView(
                     hoverState: hoverState,
                     canvasSize: size
                 )
             }
-            .animation(.easeOut(duration: 0.2), value: zoomRoot)
+            .animation(.spring(response: 0.36, dampingFraction: 0.85), value: zoomRoot)
             .contentShape(Rectangle())
             .onContinuousHover { phase in
                 switch phase {
                 case .active(let pt):
-                    hoverState.hoveredWedge = layout.hitTest(point: pt, canvasSize: size)
+                    let hit = layout.hitTest(point: pt, canvasSize: size)
+                    if hit?.id != hoverState.hoveredWedge?.id {
+                        withAnimation(.easeOut(duration: 0.12)) {
+                            hoverState.hoveredWedge = hit
+                        }
+                    }
                 case .ended:
-                    hoverState.hoveredWedge = nil
+                    withAnimation(.easeOut(duration: 0.12)) {
+                        hoverState.hoveredWedge = nil
+                    }
                 }
             }
             .onTapGesture { location in
@@ -152,6 +159,8 @@ private struct SunburstBaseLayerView: View, Equatable {
     let centerSizeText: String
     let canvasSize: CGSize
 
+    @State private var revealProgress: Double = 0.0
+
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.layout.key == rhs.layout.key &&
         lhs.centerTitle == rhs.centerTitle &&
@@ -161,40 +170,22 @@ private struct SunburstBaseLayerView: View, Equatable {
 
     var body: some View {
         ZStack {
-            Canvas { context, size in
-                let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
-                let (innerR, ringW) = SunburstLayout.ringRadii(for: size)
-                let gap: CGFloat = 1.2
-
-                for depth in 0 ..< layout.rings.count {
-                    let rIn = innerR + CGFloat(depth) * ringW + gap * 0.5
-                    let rOut = innerR + CGFloat(depth + 1) * ringW - gap * 0.5
-                    guard rOut > rIn else { continue }
-
-                    for wedge in layout.rings[depth] {
-                        let start = Angle(radians: wedge.startAngle - (.pi / 2.0))
-                        let end = Angle(radians: wedge.endAngle - (.pi / 2.0))
-
-                        var path = Path()
-                        path.addArc(center: center, radius: rOut, startAngle: start, endAngle: end, clockwise: false)
-                        path.addArc(center: center, radius: rIn, startAngle: end, endAngle: start, clockwise: true)
-                        path.closeSubpath()
-
-                        context.fill(path, with: .color(wedge.fillColor))
-                        context.stroke(path, with: .color(Color.black.opacity(0.42)), lineWidth: 0.85)
-                    }
+            SunburstAnimatedCanvas(
+                layout: layout,
+                progress: revealProgress
+            )
+            .onAppear {
+                revealProgress = 0.0
+                withAnimation(.spring(response: 0.62, dampingFraction: 0.84)) {
+                    revealProgress = 1.0
                 }
-
-                // Hub ring stroke
-                let hubRect = CGRect(
-                    x: center.x - innerR + 4,
-                    y: center.y - innerR + 4,
-                    width: (innerR - 4) * 2,
-                    height: (innerR - 4) * 2
-                )
-                context.stroke(Path(ellipseIn: hubRect), with: .color(Color.primary.opacity(0.14)), lineWidth: 1)
             }
-            .drawingGroup()
+            .onChange(of: layout.key.arenaID) {
+                revealProgress = 0.0
+                withAnimation(.spring(response: 0.62, dampingFraction: 0.84)) {
+                    revealProgress = 1.0
+                }
+            }
 
             VStack(spacing: 3) {
                 Text(centerTitle)
@@ -204,9 +195,74 @@ private struct SunburstBaseLayerView: View, Equatable {
                 Text(centerSizeText)
                     .font(.system(size: 12, weight: .medium).monospacedDigit())
                     .foregroundStyle(.secondary)
+                    .contentTransition(.numericText())
             }
             .frame(maxWidth: max(60, SunburstLayout.ringRadii(for: canvasSize).innerRadius * 1.6))
             .allowsHitTesting(false)
+        }
+    }
+}
+
+private struct SunburstAnimatedCanvas: View, @MainActor Animatable {
+    let layout: SunburstLayout
+    var progress: Double
+
+    var animatableData: Double {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    var body: some View {
+        Canvas { context, size in
+            let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
+            let (innerR, ringW) = SunburstLayout.ringRadii(for: size)
+            let gap: CGFloat = 1.2
+            let p = max(0.0, min(1.0, progress))
+
+            for depth in 0 ..< layout.rings.count {
+                // Stagger each outer ring slightly so the sunburst blooms outward gracefully.
+                let ringStart = Double(depth) * 0.08
+                let ringDuration = max(0.35, 1.0 - ringStart)
+                let rawRingP = max(0.0, min(1.0, (p - ringStart) / ringDuration))
+                // Smooth cubic ease-out inside each ring
+                let ringP = 1.0 - pow(1.0 - rawRingP, 3.0)
+                guard ringP > 0.005 else { continue }
+
+                let baseIn = innerR + CGFloat(depth) * ringW + gap * 0.5
+                let baseOut = innerR + CGFloat(depth + 1) * ringW - gap * 0.5
+                // Gently expand radial thickness from inner edge
+                let rIn = innerR + (baseIn - innerR) * CGFloat(0.85 + 0.15 * ringP)
+                let rOut = rIn + (baseOut - rIn) * CGFloat(ringP)
+                guard rOut > rIn else { continue }
+
+                let angleScale = 0.72 + 0.28 * ringP
+
+                for wedge in layout.rings[depth] {
+                    let startRad = wedge.startAngle - (.pi / 2.0)
+                    let fullSpan = wedge.endAngle - wedge.startAngle
+                    let currentEndRad = startRad + fullSpan * angleScale
+
+                    let start = Angle(radians: startRad)
+                    let end = Angle(radians: currentEndRad)
+
+                    var path = Path()
+                    path.addArc(center: center, radius: rOut, startAngle: start, endAngle: end, clockwise: false)
+                    path.addArc(center: center, radius: rIn, startAngle: end, endAngle: start, clockwise: true)
+                    path.closeSubpath()
+
+                    context.fill(path, with: .color(wedge.fillColor.opacity(ringP)))
+                    context.stroke(path, with: .color(Color.black.opacity(0.42 * ringP)), lineWidth: 0.85)
+                }
+            }
+
+            // Hub ring stroke
+            let hubRect = CGRect(
+                x: center.x - innerR + 4,
+                y: center.y - innerR + 4,
+                width: (innerR - 4) * 2,
+                height: (innerR - 4) * 2
+            )
+            context.stroke(Path(ellipseIn: hubRect), with: .color(Color.primary.opacity(0.16)), lineWidth: 1)
         }
     }
 }
@@ -221,8 +277,9 @@ private struct SunburstHoverOverlayView: View {
                 guard let wedge = hoverState.hoveredWedge else { return }
                 let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
                 let (innerR, ringW) = SunburstLayout.ringRadii(for: size)
-                let rIn = innerR + CGFloat(wedge.depth) * ringW
-                let rOut = innerR + CGFloat(wedge.depth + 1) * ringW
+                // Subtle outward radial pop (+4 pt) on hover
+                let rIn = max(innerR, innerR + CGFloat(wedge.depth) * ringW - 1.5)
+                let rOut = innerR + CGFloat(wedge.depth + 1) * ringW + 4.0
                 let start = Angle(radians: wedge.startAngle - (.pi / 2.0))
                 let end = Angle(radians: wedge.endAngle - (.pi / 2.0))
 
@@ -231,8 +288,9 @@ private struct SunburstHoverOverlayView: View {
                 path.addArc(center: center, radius: rIn, startAngle: end, endAngle: start, clockwise: true)
                 path.closeSubpath()
 
-                context.fill(path, with: .color(Color.white.opacity(0.14)))
-                context.stroke(path, with: .color(Color.white.opacity(0.9)), lineWidth: 1.5)
+                context.fill(path, with: .color(wedge.fillColor.opacity(0.35)))
+                context.fill(path, with: .color(Color.white.opacity(0.18)))
+                context.stroke(path, with: .color(Color.white.opacity(0.95)), lineWidth: 1.75)
             }
             .allowsHitTesting(false)
 
@@ -259,9 +317,10 @@ private struct SunburstHoverOverlayView: View {
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
                 .overlay(
                     RoundedRectangle(cornerRadius: 8)
-                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
+                        .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5)
                 )
                 .padding(12)
+                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topLeading)))
                 .allowsHitTesting(false)
             }
         }

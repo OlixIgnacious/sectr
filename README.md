@@ -6,6 +6,8 @@
 [![Swift](https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square&logo=swift&logoColor=white)](https://swift.org)
 [![Architecture](https://img.shields.io/badge/Apple%20Silicon-Native-4A5568?style=flat-square)](#)
 
+![Sectr — Spectrum Sunburst Storage Analyzer](assets/screenshots/storage-sunburst.png)
+
 Sectr is a native Swift 6 + SwiftUI storage analyzer and persistent menu bar utility engineered for Apple Silicon Macs. It pairs a low-level Darwin `getattrlistbulk()` scanner and a 48-byte arena-allocated filesystem graph with instant `mmap` cold launches, live FSEvents patching, 120Hz `Canvas` visualization, SQLite growth diffing, safe developer/AI cache cleanup, and zero-backend cloud auditing.
 
 ---
@@ -16,9 +18,28 @@ Sectr is a native Swift 6 + SwiftUI storage analyzer and persistent menu bar uti
 - **Instant Launch via `mmap`:** Persists compacted snapshots as raw binary (`nodes.bin`, `names.bin`, `manifest.json`) and maps them read-only on startup in **< 1 ms**.
 - **APFS-Accurate Local Scanning:** Scans `/System/Volumes/Data` cleanly with `ATTR_DIR_MOUNTSTATUS` boundary detection, deterministic hard-link deduplication, `FSOPT_ATTR_CMN_EXTENDED` pure-clone deduplication (`ATTR_CMNEXT_CLONEID` / `ATTR_CMNEXT_PRIVATESIZE`), `SF_DATALESS` detection, and `IOPOL_MATERIALIZE_DATALESS_FILES_OFF` to guarantee zero unintended iCloud/File Provider downloads.
 - **Live `ArenaOverlay` & `sinceWhen` FSEvents Replay:** Applies deletions, Trash renames, ancestor-propagated size deltas, and 1-level directory refreshes without copying the immutable snapshot, compacting on idle with `[NodeRef: NodeRef]` remapping.
-- **120Hz Layered `Canvas` UI:** Isolates an `Equatable` cached Sunburst/Treemap base layer (`< 0.5°` / `< 2 px` `"Other"` aggregation) from a lightweight hover overlay using `O(1)` ring lookup and `O(log N)` polar binary-search hit-testing, plus capped VoiceOver support.
+- **120Hz Layered `Canvas` UI:** Pairs a **Spectrum Sunburst** (`< 0.5°` `"Other"` aggregation, `O(1)` ring lookup, `O(log N)` polar hit-testing) and a **3-level Nested Squarified Treemap** (`< 2 px` culling) with spring bloom/cascade animations, isolating an `Equatable` cached base layer from a lightweight hover overlay plus capped VoiceOver support.
 - **Menu Bar Utility:** Persistent `MenuBarExtra` popover with sub-millisecond `fstatfs` capacity polling, `SMAppService.mainApp` Launch at Login, and `NSBackgroundActivityScheduler` daily scans with IOKit AC-power awareness.
-- **Storage Intelligence & Cloud Audit:** Bidirectional threshold-aware SQLite diffs (`SnapshotStore`), outermost-only Dev/AI bloat cleanup with explicit safe actions (`DevBloatScanner`), native AWS SigV4 S3/R2/IDrive e2 + Google Drive PKCE providers, and `>= 50 MB` hash-verified cross-location auditing (`CrossAuditEngine`).
+- **Storage Intelligence & Cloud Audit:** Bidirectional threshold-aware SQLite diffs (`SnapshotStore`), safety-tiered Dev/AI bloat cleanup with a category proportion bar (`DevBloatScanner`), native AWS SigV4 S3/R2/IDrive e2 + Google Drive PKCE providers, and `>= 50 MB` hash-verified cross-location auditing (`CrossAuditEngine`).
+
+---
+
+## App Views
+
+| **3-Level Nested Squarified Treemap** | **Safety-Tiered Dev & AI Bloat** |
+| :---: | :---: |
+| ![Treemap View](assets/screenshots/storage-treemap.png) | ![Dev & AI Bloat View](assets/screenshots/dev-bloat.png) |
+| **Snapshot Growth Diff** | **Cloud Sources & Cross-Location Audit** |
+| ![Growth Diff View](assets/screenshots/growth-diff.png) | ![Cloud & Audit View](assets/screenshots/cloud-audit.png) |
+
+<details>
+<summary><strong>Menu Bar Popover Utility</strong> (live fstatfs monitor, recent delta, Dev/AI bloat shortcut & toggles)</summary>
+
+<p align="center">
+  <img src="assets/screenshots/menubar-popover.png" alt="Menu Bar Popover" width="320" />
+</p>
+
+</details>
 
 ---
 
@@ -121,7 +142,8 @@ Measured on Apple Silicon (`arm64-apple-macosx27.2.0`) running a Release build o
 | **Binary Snapshot Save** | **`21.4 ms`** |
 | **Cold `mmap` Snapshot Load** | **`0.983 ms`** (`1.9 MB` initial RSS) |
 | **Per-Name Search (`555,251` nodes)** | **`10.78 ms`** (`"Xcode"`) · **`16.98 ms`** (`"Swift"`) |
-| **Unit & Fixture Suite (`swift test`)** | **18 tests across 7 suites passed in `0.265 s`** |
+| **Full Macintosh HD Scan (`8` workers)** | **`3,166,828` nodes (`469.41 GB` allocated) in `33.719 s`** (`383.9 MB` RSS, `10.21 GB` clones deduped) |
+| **Unit & Fixture Suite (`swift test`)** | **20 tests across 7 suites passed in `0.329 s`** |
 
 ---
 
@@ -129,19 +151,17 @@ Measured on Apple Silicon (`arm64-apple-macosx27.2.0`) running a Release build o
 
 ### Dev & Local AI Artifact Rules (`DevBloatScanner`)
 
-Matches outermost directories only, verifies project siblings (`package.json`, `Cargo.toml`, `pyproject.toml`), skips `.Trash` and `SF_DATALESS` entries, and resolves CLI binaries explicitly:
+Matches outermost directories only (expanding `DerivedData`, `iOS DeviceSupport`, HuggingFace `models--*`, and Android `.avd` per item), classifies each item into **Safe Cache**, **Project Artifact**, or **Caution**, verifies project siblings (`package.json`, `Cargo.toml`, `pyproject.toml`), skips `.Trash` and `SF_DATALESS` entries, and resolves CLI binaries explicitly:
 
-| Target | Verification / Scope | Action Type | Safety Guarantee |
+| Target | Verification / Scope | Safety Tier | Action Type |
 | :--- | :--- | :--- | :--- |
-| `node_modules`, `.next`, `.turbo` | Sibling `package.json` | **Move to Trash** | Staged in Collector; warns Trash must be emptied |
-| `.venv` / `venv`, `target` | Sibling Python manifest / `Cargo.toml` | **Move to Trash** | Outermost match only |
-| Xcode `DerivedData` | `.../Developer/Xcode/DerivedData` | **Move to Trash** | Safe rebuildable build caches |
-| Xcode `Archives` | `.../Developer/Xcode/Archives` | **Excluded by default** | Preserves dSYMs for crash symbolication |
-| `CoreSimulator` | `.../Developer/CoreSimulator` | **CLI Command** | Runs `xcrun simctl delete unavailable` |
-| Homebrew Cache | `.../Caches/Homebrew` | **CLI Command** | Runs `/opt/homebrew/bin/brew cleanup --prune=all` |
-| Docker Desktop | `.../com.docker.docker/Data` | **CLI Command** | Runs `docker system prune -f` (never trashes `.raw`) |
-| Ollama Models | `.../.ollama/models` | **CLI Command** | Uses `ollama list && ollama rm` (shared blobs) |
-| HuggingFace / LM Studio | `~/.cache/huggingface/hub`, `~/.lmstudio/models` | **Reveal in Finder** | Selective per-model review |
+| `node_modules`, `.venv`, `target` | Sibling `package.json` / Python manifest / `Cargo.toml` | **Project Artifact** | **Stage in Collector** (shows idle age) |
+| Xcode `DerivedData/*`, `iOS DeviceSupport/*` | Per-project / per-device subfolders | **Safe Cache** | **Stage in Collector** (batch-stageable) |
+| `.npm`, `.pnpm-store`, `.gradle/caches`, `.android/cache`, `pip`/`uv`, `ms-playwright`, CocoaPods, Cargo cache | Known cache paths | **Safe Cache** | **Stage in Collector** (batch-stageable) |
+| Xcode `Archives` | `.../Developer/Xcode/Archives` | **Caution** | **Excluded by default** (preserves dSYMs) |
+| `CoreSimulator`, Homebrew | `.../CoreSimulator`, `.../Caches/Homebrew` | **Caution / Safe** | **CLI** (`xcrun simctl delete unavailable`, `brew cleanup --prune=all`) |
+| Docker Desktop | `.../com.docker.docker/Data` | **Caution** | **CLI** (`docker system prune -f`) |
+| Ollama, HuggingFace, DiffusionBee, LM Studio, Torch/InsightFace | Per-model & cache rules | **Caution / Safe** | **`ollama rm <model>`**, **Stage**, or **Reveal** |
 
 ### Permissions & TCC Behavior
 
@@ -186,7 +206,8 @@ sectr/
 │   ├── State/                           # AppModel, MenuBarMonitor
 │   └── Views/                           # SunburstCanvas, TreemapCanvas, Sidebar, Collector, Diff, Bloat, Cloud
 ├── Sectr.xcodeproj/                     # Xcode project linking local SectrCore package
-├── Tests/SectrCoreTests/                # Swift Testing suites (7 suites, 18 tests)
+├── Tests/SectrCoreTests/                # Swift Testing suites (7 suites, 20 tests)
+├── assets/screenshots/                  # Captured app view screenshots for documentation
 ├── Casks/sectr.rb                       # Personal Homebrew Tap cask template
 └── scripts/notarize.sh                  # Developer ID archive, codesign, notarytool & .dmg script
 ```

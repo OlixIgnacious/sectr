@@ -9,6 +9,7 @@ struct SectrApp: App {
 
     @State private var model = AppModel()
     @State private var menuBarMonitor = MenuBarMonitor()
+    @State private var captureStarted = false
 
     var body: some Scene {
         Window("Sectr", id: "main") {
@@ -18,6 +19,10 @@ struct SectrApp: App {
                     menuBarMonitor.attach(appModel: model)
                     NSApp.setActivationPolicy(.regular)
                     NSApp.activate(ignoringOtherApps: true)
+                    if !captureStarted, let outDir = ScreenshotRunner.captureDirectoryArgument {
+                        captureStarted = true
+                        ScreenshotRunner.run(model: model, monitor: menuBarMonitor, outputDir: outDir)
+                    }
                 }
                 .onDisappear {
                     // Keep Menu Bar utility active when the main window closes.
@@ -61,5 +66,154 @@ struct SectrApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
+    }
+}
+
+@MainActor
+private enum ScreenshotRunner {
+    static var captureDirectoryArgument: String? {
+        let args = CommandLine.arguments
+        guard let idx = args.firstIndex(of: "--capture-views"), args.indices.contains(idx + 1) else {
+            return nil
+        }
+        return args[idx + 1]
+    }
+
+    static var shouldRescan: Bool {
+        CommandLine.arguments.contains("--rescan")
+    }
+
+    static func run(model: AppModel, monitor: MenuBarMonitor, outputDir: String) {
+        Task { @MainActor in
+            let fm = FileManager.default
+            let outURL = URL(fileURLWithPath: outputDir, isDirectory: true)
+            try? fm.createDirectory(at: outURL, withIntermediateDirectories: true)
+
+            NSApp.appearance = NSAppearance(named: .darkAqua)
+
+            // Wait briefly for main window creation
+            var mainWindow: NSWindow?
+            for _ in 0..<25 {
+                if let win = NSApp.windows.first(where: { $0.title == "Sectr" || $0.isVisible }) {
+                    mainWindow = win
+                    break
+                }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            guard let window = mainWindow else {
+                NSApp.terminate(nil)
+                return
+            }
+
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.setContentSize(NSSize(width: 1280, height: 800))
+            window.center()
+            window.makeKeyAndOrderFront(nil)
+
+            if shouldRescan || model.overlay == nil {
+                model.activeTab = .explorer
+                model.startScan(target: .macintoshHD)
+                // Wait up to 120s for scan completion
+                for _ in 0..<600 {
+                    if !model.isScanning && model.overlay != nil {
+                        break
+                    }
+                    try? await Task.sleep(for: .milliseconds(200))
+                }
+            }
+
+            // Wait for background DevBloatScanner pass to populate after snapshot load.
+            for _ in 0..<50 {
+                if !model.devBloatFindings.isEmpty { break }
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+
+            // 1. Storage - Sunburst
+            model.activeTab = .explorer
+            model.chartMode = .sunburst
+            model.colorMode = .spectrum
+            try? await Task.sleep(for: .milliseconds(1400))
+            saveWindowSnapshot(window, to: outURL.appendingPathComponent("storage-sunburst.png"))
+
+            // 2. Storage - Treemap
+            model.chartMode = .treemap
+            try? await Task.sleep(for: .milliseconds(1400))
+            saveWindowSnapshot(window, to: outURL.appendingPathComponent("storage-treemap.png"))
+
+            // 3. Dev & AI Bloat
+            model.activeTab = .devBloat
+            try? await Task.sleep(for: .milliseconds(900))
+            saveWindowSnapshot(window, to: outURL.appendingPathComponent("dev-bloat.png"))
+
+            // 4. Growth Diff
+            model.activeTab = .snapshots
+            try? await Task.sleep(for: .milliseconds(700))
+            saveWindowSnapshot(window, to: outURL.appendingPathComponent("growth-diff.png"))
+
+            // 5. Cloud & Audit
+            model.activeTab = .cloud
+            try? await Task.sleep(for: .milliseconds(700))
+            saveWindowSnapshot(window, to: outURL.appendingPathComponent("cloud-audit.png"))
+
+            // 6. Menu Bar Popover card
+            let popoverView = MenuBarPopoverView(
+                monitor: monitor,
+                model: model,
+                onOpenMainWindow: {},
+                onPickFolder: {}
+            )
+            .background(Color(nsColor: .windowBackgroundColor))
+            .environment(\.colorScheme, .dark)
+
+            let hosting = NSHostingView(rootView: popoverView)
+            hosting.appearance = NSAppearance(named: .darkAqua)
+            let fitting = hosting.fittingSize
+            let cardSize = NSSize(width: max(320, fitting.width), height: max(300, fitting.height))
+            let cardWindow = NSWindow(
+                contentRect: NSRect(origin: .zero, size: cardSize),
+                styleMask: [.borderless],
+                backing: .buffered,
+                defer: false
+            )
+            cardWindow.appearance = NSAppearance(named: .darkAqua)
+            cardWindow.backgroundColor = NSColor.windowBackgroundColor
+            cardWindow.hasShadow = true
+            hosting.frame = NSRect(origin: .zero, size: cardSize)
+            hosting.wantsLayer = true
+            hosting.layer?.cornerRadius = 12
+            hosting.layer?.masksToBounds = true
+            hosting.layer?.borderWidth = 1
+            hosting.layer?.borderColor = NSColor.separatorColor.cgColor
+            cardWindow.contentView = hosting
+            cardWindow.center()
+            cardWindow.orderFront(nil)
+            try? await Task.sleep(for: .milliseconds(500))
+            saveViewSnapshot(hosting, to: outURL.appendingPathComponent("menubar-popover.png"))
+            cardWindow.close()
+
+            NSApp.terminate(nil)
+        }
+    }
+
+    private static func saveWindowSnapshot(_ window: NSWindow, to url: URL) {
+        window.displayIfNeeded()
+        if let themeView = window.contentView?.superview {
+            saveViewSnapshot(themeView, to: url)
+        } else if let contentView = window.contentView {
+            saveViewSnapshot(contentView, to: url)
+        }
+    }
+
+    private static func saveViewSnapshot(_ view: NSView, to url: URL) {
+        view.layoutSubtreeIfNeeded()
+        view.displayIfNeeded()
+        let bounds = view.bounds
+        guard bounds.width > 0, bounds.height > 0,
+              let rep = view.bitmapImageRepForCachingDisplay(in: bounds)
+        else { return }
+        view.cacheDisplay(in: bounds, to: rep)
+        if let pngData = rep.representation(using: .png, properties: [:]) {
+            try? pngData.write(to: url, options: .atomic)
+        }
     }
 }

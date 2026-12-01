@@ -157,5 +157,66 @@ struct DevBloatTests {
 
         let archives = findings.first(where: { $0.ruleName == "Xcode Archives" })
         #expect(archives?.excludedByDefault == true)
+        #expect(archives?.safetyTier == .caution)
+    }
+
+    @Test("Expands HuggingFace models individually and detects .npm / .diffusionbee / .gradle/caches")
+    func extendedMobileAndAIRules() {
+        let builder = FileTreeArenaBuilder(rootName: "Data", initialNodeCapacity: 64)
+        let (_, topDirs) = builder.appendDirectoryBatch(
+            parentIdx: 0,
+            entries: [
+                PendingEntry(nameStartInBatch: 0, nameLength: 4, allocatedSize: 0, logicalSize: 0, modTime: 0, flags: [.isDirectory]),
+                PendingEntry(nameStartInBatch: 4, nameLength: 13, allocatedSize: 0, logicalSize: 0, modTime: 0, flags: [.isDirectory]),
+                PendingEntry(nameStartInBatch: 17, nameLength: 6, allocatedSize: 0, logicalSize: 0, modTime: 0, flags: [.isDirectory])
+            ],
+            batchNameBytes: Array(".npm.diffusionbee.cache".utf8)
+        )
+        builder.appendDirectoryBatch(
+            parentIdx: topDirs[0],
+            entries: [PendingEntry(nameStartInBatch: 0, nameLength: 3, allocatedSize: 5_000_000, logicalSize: 5_000_000, modTime: 0, flags: [])],
+            batchNameBytes: Array("cac".utf8)
+        )
+        builder.appendDirectoryBatch(
+            parentIdx: topDirs[1],
+            entries: [PendingEntry(nameStartInBatch: 0, nameLength: 4, allocatedSize: 20_000_000, logicalSize: 20_000_000, modTime: 0, flags: [])],
+            batchNameBytes: Array("sdxl".utf8)
+        )
+        let (_, cacheKids) = builder.appendDirectoryBatch(
+            parentIdx: topDirs[2],
+            entries: [PendingEntry(nameStartInBatch: 0, nameLength: 11, allocatedSize: 0, logicalSize: 0, modTime: 0, flags: [.isDirectory])],
+            batchNameBytes: Array("huggingface".utf8)
+        )
+        let (_, hfKids) = builder.appendDirectoryBatch(
+            parentIdx: cacheKids[0],
+            entries: [PendingEntry(nameStartInBatch: 0, nameLength: 3, allocatedSize: 0, logicalSize: 0, modTime: 0, flags: [.isDirectory])],
+            batchNameBytes: Array("hub".utf8)
+        )
+        let (_, modelDirs) = builder.appendDirectoryBatch(
+            parentIdx: hfKids[0],
+            entries: [PendingEntry(nameStartInBatch: 0, nameLength: 23, allocatedSize: 0, logicalSize: 0, modTime: 0, flags: [.isDirectory])],
+            batchNameBytes: Array("models--Qwen--Qwen2-7B!".utf8)
+        )
+        builder.appendDirectoryBatch(
+            parentIdx: modelDirs[0],
+            entries: [PendingEntry(nameStartInBatch: 0, nameLength: 5, allocatedSize: 8_000_000, logicalSize: 8_000_000, modTime: 0, flags: [])],
+            batchNameBytes: Array("w.bin".utf8)
+        )
+
+        let snap = builder.finalize(
+            metadataBase: SnapshotMetadata(
+                rootDisplayPath: "/",
+                scanRootPath: "/System/Volumes/Data",
+                stripDisplayPrefix: "/System/Volumes/Data",
+                fdaGranted: true,
+                isFullDataVolume: true
+            )
+        ).snapshot
+
+        let findings = DevBloatScanner.scan(overlay: ArenaOverlay(baseSnapshot: snap))
+        #expect(findings.count == 3)
+        #expect(findings.contains(where: { $0.ruleName.contains("Node Package Cache") && $0.safetyTier == .safeCache }))
+        #expect(findings.contains(where: { $0.ruleName == "DiffusionBee Models & Data" && $0.safetyTier == .caution }))
+        #expect(findings.contains(where: { $0.ruleName.contains("HuggingFace Model (Qwen/Qwen2-7B!)") }))
     }
 }

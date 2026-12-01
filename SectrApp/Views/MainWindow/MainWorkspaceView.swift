@@ -73,14 +73,26 @@ public struct MainWorkspaceView: View {
             }
 
             ToolbarItem(placement: .principal) {
-                Picker("Section", selection: $model.activeTab) {
+                HStack(spacing: 2) {
                     ForEach(WorkspaceTab.allCases, id: \.self) { tab in
-                        Text(tab.rawValue).tag(tab)
+                        Button {
+                            model.activeTab = tab
+                        } label: {
+                            Text(tab.rawValue)
+                                .font(.system(size: 12, weight: model.activeTab == tab ? .semibold : .regular))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .fill(model.activeTab == tab ? Color.accentColor.opacity(0.85) : Color.clear)
+                                )
+                                .foregroundStyle(model.activeTab == tab ? .white : .primary)
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
+                .padding(2)
+                .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
             }
 
             ToolbarItemGroup(placement: .primaryAction) {

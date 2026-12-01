@@ -3,8 +3,21 @@ import SwiftUI
 
 public struct DevBloatView: View {
     @Bindable var model: AppModel
-    @State private var pendingCLIItem: (finding: DevBloatFinding, executable: String, args: [String], displayCmd: String)?
+    @State private var selectedFilter: BloatFilter = .all
     @State private var showExcluded: Bool = false
+    @State private var pendingCLIItem: (title: String, executable: String, args: [String], displayCmd: String, note: String)?
+    @State private var pendingOllamaDelete: OllamaModelEntry?
+
+    enum BloatFilter: String, CaseIterable, Identifiable {
+        case all = "All"
+        case safeOnly = "Safe Only"
+        case stale30 = "Stale (> 30d)"
+        case ai = "AI & LLMs"
+        case mobile = "Mobile"
+        case dependencies = "Dependencies"
+
+        var id: String { rawValue }
+    }
 
     public init(model: AppModel) {
         self.model = model
@@ -12,32 +25,37 @@ public struct DevBloatView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            headerBar
-            Divider()
-
-            if let res = model.cliCleanupResult {
-                cliResultBanner(res)
-                Divider()
-            }
-
             if model.overlay == nil {
                 ContentUnavailableView(
                     "No Scan Loaded",
                     systemImage: "wrench.and.screwdriver",
                     description: Text("Scan Macintosh HD or a project folder to inspect reclaimable Dev & AI caches.")
                 )
-            } else if model.devBloatFindings.isEmpty {
-                ContentUnavailableView(
-                    "No Reclaimable Dev or AI Caches Found",
-                    systemImage: "sparkles",
-                    description: Text("No matching build artifacts, simulator caches, or local model stores above 1 MB.")
-                )
             } else {
-                findingsList
+                heroSummaryHeader
+                Divider()
+                filterStrip
+                Divider()
+
+                if let res = model.cliCleanupResult {
+                    cliResultBanner(res)
+                    Divider()
+                }
+
+                let visible = filteredFindings
+                if visible.isEmpty {
+                    ContentUnavailableView(
+                        "No Matching Artifacts",
+                        systemImage: "sparkles",
+                        description: Text("Try switching the filter or scanning your home/project directories.")
+                    )
+                } else {
+                    findingsList(visible)
+                }
             }
         }
         .confirmationDialog(
-            pendingCLIItem?.finding.ruleName ?? "Run Cleanup Command",
+            pendingCLIItem?.title ?? "Run Cleanup Command",
             isPresented: Binding(
                 get: { pendingCLIItem != nil },
                 set: { if !$0 { pendingCLIItem = nil } }
@@ -54,41 +72,189 @@ public struct DevBloatView: View {
                 }
             }
         } message: {
-            if let item = pendingCLIItem,
-               case .cliCommand(_, _, _, let warning) = item.finding.action {
-                Text(warning)
+            if let item = pendingCLIItem {
+                Text(item.note)
             }
+        }
+        .confirmationDialog(
+            "Remove Ollama Model?",
+            isPresented: Binding(
+                get: { pendingOllamaDelete != nil },
+                set: { if !$0 { pendingOllamaDelete = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let m = pendingOllamaDelete {
+                Button("Run `ollama rm \(m.name)` (\(m.sizeLabel))", role: .destructive) {
+                    model.removeOllamaModel(m.name)
+                    pendingOllamaDelete = nil
+                }
+                Button("Cancel", role: .cancel) {
+                    pendingOllamaDelete = nil
+                }
+            }
+        } message: {
+            Text("Safely deletes the model manifest and unreferenced shared blobs via Ollama.")
         }
     }
 
-    private var headerBar: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Reclaimable Dev & Local AI Artifacts")
-                    .font(.headline)
-                Text("Outermost matches only • Excludes ~/.Trash and cloud-only items • Xcode Archives excluded by default")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+    // MARK: - Hero Summary & Category Proportion Bar
+
+    private var heroSummaryHeader: some View {
+        let nonExcluded = model.devBloatFindings.filter { !$0.excludedByDefault }
+        let safeTrashable = nonExcluded.filter { $0.safetyTier == .safeCache && $0.action == .trash }
+        let safeBytes = safeTrashable.reduce(0 as UInt64) { $0 &+ $1.allocatedSize }
+        let totalBytes = max(1, model.totalReclaimableBloatBytes)
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 16) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Reclaimable Dev & AI Footprint")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text(SizeFormatter.string(fromBytes: model.totalReclaimableBloatBytes))
+                            .font(.system(size: 26, weight: .bold).monospacedDigit())
+                        Text("\(nonExcluded.count) items")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        if safeBytes > 0 {
+                            Text("• \(SizeFormatter.string(fromBytes: safeBytes)) safe caches")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.green)
+                        }
+                    }
+                }
+
+                Spacer()
+
+                if !safeTrashable.isEmpty {
+                    let allSafeStaged = safeTrashable.allSatisfy { model.isStagedInCollector($0.diskPath) }
+                    Button {
+                        model.stageAllSafeCaches()
+                    } label: {
+                        Label(
+                            allSafeStaged ? "All Safe Caches Staged ✓" : "Stage All Safe Caches (\(SizeFormatter.string(fromBytes: safeBytes)))",
+                            systemImage: allSafeStaged ? "checkmark.circle.fill" : "tray.and.arrow.down.fill"
+                        )
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(allSafeStaged ? .green : .accentColor)
+                    .disabled(allSafeStaged)
+                }
             }
+
+            // Segmented proportion bar across categories
+            GeometryReader { geo in
+                HStack(spacing: 2) {
+                    ForEach(BloatCategory.allCases) { cat in
+                        let catBytes = nonExcluded
+                            .filter { $0.category == cat }
+                            .reduce(0 as UInt64) { $0 &+ $1.allocatedSize }
+                        if catBytes > 0 {
+                            let frac = CGFloat(catBytes) / CGFloat(totalBytes)
+                            RoundedRectangle(cornerRadius: 3)
+                                .fill(categoryColor(cat))
+                                .frame(width: max(6, (geo.size.width - 12) * frac))
+                        }
+                    }
+                }
+            }
+            .frame(height: 10)
+
+            // Legend pills
+            HStack(spacing: 14) {
+                ForEach(BloatCategory.allCases) { cat in
+                    let catBytes = nonExcluded
+                        .filter { $0.category == cat }
+                        .reduce(0 as UInt64) { $0 &+ $1.allocatedSize }
+                    if catBytes > 0 {
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(categoryColor(cat))
+                                .frame(width: 8, height: 8)
+                            Text("\(cat.rawValue): \(SizeFormatter.string(fromBytes: catBytes))")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                Spacer()
+            }
+        }
+        .padding(14)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.4))
+    }
+
+    private var filterStrip: some View {
+        HStack(spacing: 8) {
+            ForEach(BloatFilter.allCases) { filter in
+                Button {
+                    selectedFilter = filter
+                } label: {
+                    Text(filter.rawValue)
+                        .font(.caption.weight(selectedFilter == filter ? .semibold : .regular))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(
+                            selectedFilter == filter ? Color.accentColor.opacity(0.22) : Color.secondary.opacity(0.10),
+                            in: Capsule()
+                        )
+                        .overlay(
+                            Capsule().strokeBorder(
+                                selectedFilter == filter ? Color.accentColor : Color.clear,
+                                lineWidth: 1
+                            )
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+
             Spacer()
-            Text(SizeFormatter.string(fromBytes: model.totalReclaimableBloatBytes))
-                .font(.title3.weight(.semibold).monospacedDigit())
+
             Toggle("Show Excluded", isOn: $showExcluded)
                 .toggleStyle(.checkbox)
                 .font(.caption)
         }
-        .padding(12)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
     }
 
-    private var findingsList: some View {
-        let visible = model.devBloatFindings.filter { showExcluded || !$0.excludedByDefault }
-        return List {
+    private var filteredFindings: [DevBloatFinding] {
+        model.devBloatFindings.filter { f in
+            if !showExcluded && f.excludedByDefault { return false }
+            switch selectedFilter {
+            case .all: return true
+            case .safeOnly: return f.safetyTier == .safeCache
+            case .stale30: return f.isStale30Days
+            case .ai: return f.category == .localAI
+            case .mobile: return f.category == .mobile
+            case .dependencies: return f.category == .dependencies || f.category == .packageManagers
+            }
+        }
+    }
+
+    private func findingsList(_ visible: [DevBloatFinding]) -> some View {
+        List {
             ForEach(BloatCategory.allCases) { category in
                 let items = visible.filter { $0.category == category }
                 if !items.isEmpty {
-                    Section(category.rawValue) {
+                    let catTotal = items.reduce(0 as UInt64) { $0 &+ $1.allocatedSize }
+                    Section {
                         ForEach(items) { finding in
                             findingRow(finding)
+                        }
+                    } header: {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(categoryColor(category))
+                                .frame(width: 8, height: 8)
+                            Text(category.rawValue)
+                                .font(.subheadline.weight(.semibold))
+                            Spacer()
+                            Text(SizeFormatter.string(fromBytes: catTotal))
+                                .font(.subheadline.monospacedDigit())
+                                .foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -98,38 +264,84 @@ public struct DevBloatView: View {
     }
 
     private func findingRow(_ finding: DevBloatFinding) -> some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(finding.ruleName)
-                        .font(.system(size: 13, weight: .semibold))
-                    if finding.excludedByDefault {
-                        Text("Excluded by default")
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Text(finding.ruleName)
+                            .font(.system(size: 13, weight: .semibold))
+
+                        safetyPill(finding.safetyTier)
+
+                        if let age = finding.formattedAge {
+                            Text(age)
+                                .font(.caption2)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1)
+                                .background(
+                                    finding.isStale30Days ? Color.orange.opacity(0.15) : Color.secondary.opacity(0.12),
+                                    in: Capsule()
+                                )
+                                .foregroundStyle(finding.isStale30Days ? .orange : .secondary)
+                        }
+
+                        if finding.excludedByDefault {
+                            Text("Excluded by default")
+                                .font(.caption2)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1)
+                                .background(Color.secondary.opacity(0.18), in: Capsule())
+                        }
+                    }
+
+                    Text(finding.displayPath)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.head)
+
+                    if let note = warningNote(for: finding.action) {
+                        Text(note)
                             .font(.caption2)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1)
-                            .background(Color.secondary.opacity(0.18), in: Capsule())
+                            .foregroundStyle(.orange)
                     }
                 }
-                Text(finding.displayPath)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.head)
 
-                if let note = warningNote(for: finding.action) {
-                    Text(note)
-                        .font(.caption2)
-                        .foregroundStyle(.orange)
-                }
+                Spacer()
+
+                Text(SizeFormatter.string(fromBytes: finding.allocatedSize))
+                    .font(.system(size: 13, weight: .semibold).monospacedDigit())
+
+                actionControl(for: finding)
             }
 
-            Spacer()
-
-            Text(SizeFormatter.string(fromBytes: finding.allocatedSize))
-                .font(.system(size: 13, weight: .medium).monospacedDigit())
-
-            actionControl(for: finding)
+            // Inline per-model breakdown for Ollama when models are detected
+            if finding.ruleName == "Ollama Local Models" && !model.ollamaModels.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(model.ollamaModels) { m in
+                        HStack {
+                            Image(systemName: "cpu")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            Text(m.name)
+                                .font(.caption.monospaced())
+                            Spacer()
+                            Text(m.sizeLabel)
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                            Button("Remove") {
+                                pendingOllamaDelete = m
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+                    }
+                }
+                .padding(.top, 2)
+            }
         }
         .padding(.vertical, 4)
         .contextMenu {
@@ -142,20 +354,42 @@ public struct DevBloatView: View {
         }
     }
 
+    private func safetyPill(_ tier: BloatSafetyTier) -> some View {
+        let color: Color = switch tier {
+        case .safeCache: .green
+        case .projectArtifact: .blue
+        case .caution: .orange
+        }
+        return Text(tier.rawValue)
+            .font(.caption2.weight(.medium))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .background(color.opacity(0.16), in: Capsule())
+            .foregroundStyle(color)
+    }
+
     @ViewBuilder
     private func actionControl(for finding: DevBloatFinding) -> some View {
         switch finding.action {
         case .trash:
-            Button("Stage in Collector") {
-                model.stageInCollector(finding.ref)
+            let staged = model.isStagedInCollector(finding.diskPath)
+            Button {
+                if staged {
+                    model.isCollectorExpanded = true
+                } else {
+                    model.stageInCollector(finding.ref)
+                }
+            } label: {
+                Label(staged ? "Staged" : "Stage", systemImage: staged ? "checkmark" : "tray.and.arrow.down")
             }
             .buttonStyle(.bordered)
+            .tint(staged ? .green : nil)
             .controlSize(.small)
 
-        case .cliCommand(let exe, let args, let cmd, _):
+        case .cliCommand(let exe, let args, let cmd, let note):
             if let exe {
                 Button("Run CLI…") {
-                    pendingCLIItem = (finding, exe, args, cmd)
+                    pendingCLIItem = (finding.ruleName, exe, args, cmd, note)
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
@@ -169,7 +403,7 @@ public struct DevBloatView: View {
             }
 
         case .revealOnly:
-            Button("Reveal in Finder") {
+            Button("Reveal") {
                 FileActions.revealInFinder(path: finding.diskPath)
             }
             .buttonStyle(.bordered)
@@ -185,6 +419,16 @@ public struct DevBloatView: View {
             return "\(cmd) — \(note)"
         case .revealOnly(let note):
             return note
+        }
+    }
+
+    private func categoryColor(_ cat: BloatCategory) -> Color {
+        switch cat {
+        case .localAI: return Color(hue: 0.77, saturation: 0.65, brightness: 0.88)
+        case .mobile: return Color(hue: 0.56, saturation: 0.70, brightness: 0.88)
+        case .packageManagers: return Color(hue: 0.42, saturation: 0.65, brightness: 0.80)
+        case .dependencies: return Color(hue: 0.10, saturation: 0.75, brightness: 0.92)
+        case .containers: return Color(hue: 0.96, saturation: 0.70, brightness: 0.88)
         }
     }
 
@@ -209,7 +453,7 @@ public struct DevBloatView: View {
             .buttonStyle(.plain)
             .font(.caption)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .background(Color.secondary.opacity(0.10))
     }

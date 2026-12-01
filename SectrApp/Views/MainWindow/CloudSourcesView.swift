@@ -13,10 +13,10 @@ public struct CloudSourcesView: View {
     public var body: some View {
         HSplitView {
             providersPane
-                .frame(minWidth: 320, idealWidth: 360, maxWidth: 440)
+                .frame(minWidth: 320, idealWidth: 360, maxWidth: 440, maxHeight: .infinity, alignment: .top)
 
             auditPane
-                .frame(minWidth: 420, maxWidth: .infinity)
+                .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .sheet(isPresented: $showAddS3Sheet) {
             AddS3BucketSheet { creds in

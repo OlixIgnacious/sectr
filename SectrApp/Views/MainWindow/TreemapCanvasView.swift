@@ -50,12 +50,14 @@ public struct TreemapCanvasView: View {
             ZStack(alignment: .topLeading) {
                 TreemapBaseLayerView(layout: layout)
                     .equatable()
+                    .id(zoomRoot)
 
                 Canvas { context, _ in
                     guard let hovered = hoverState.hoveredRect else { return }
-                    let path = RoundedRectangle(cornerRadius: 4).path(in: hovered.rect)
-                    context.fill(path, with: .color(Color.white.opacity(0.14)))
-                    context.stroke(path, with: .color(Color.white.opacity(0.9)), lineWidth: 1.5)
+                    let popped = hovered.rect.insetBy(dx: -1.5, dy: -1.5)
+                    let path = RoundedRectangle(cornerRadius: 5).path(in: popped)
+                    context.fill(path, with: .color(Color.white.opacity(0.16)))
+                    context.stroke(path, with: .color(Color.white.opacity(0.95)), lineWidth: 1.75)
                 }
                 .allowsHitTesting(false)
 
@@ -71,6 +73,7 @@ public struct TreemapCanvasView: View {
                     .padding(.vertical, 6)
                     .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
                     .padding(12)
+                    .transition(.opacity)
                     .allowsHitTesting(false)
                 }
             }
@@ -78,9 +81,16 @@ public struct TreemapCanvasView: View {
             .onContinuousHover { phase in
                 switch phase {
                 case .active(let pt):
-                    hoverState.hoveredRect = layout.hitTest(point: pt)
+                    let hit = layout.hitTest(point: pt)
+                    if hit?.id != hoverState.hoveredRect?.id {
+                        withAnimation(.easeOut(duration: 0.12)) {
+                            hoverState.hoveredRect = hit
+                        }
+                    }
                 case .ended:
-                    hoverState.hoveredRect = nil
+                    withAnimation(.easeOut(duration: 0.12)) {
+                        hoverState.hoveredRect = nil
+                    }
                 }
             }
             .onTapGesture { pt in
@@ -107,29 +117,91 @@ public struct TreemapCanvasView: View {
 
 private struct TreemapBaseLayerView: View, Equatable {
     let layout: TreemapLayout
+    @State private var revealProgress: Double = 0.0
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.layout == rhs.layout
     }
 
     var body: some View {
-        Canvas { context, _ in
-            for item in layout.rects {
-                let path = RoundedRectangle(cornerRadius: 4).path(in: item.rect)
-                context.fill(path, with: .color(item.fillColor))
-                context.stroke(path, with: .color(Color(white: 0.1).opacity(0.6)), lineWidth: 0.75)
+        TreemapAnimatedCanvas(layout: layout, progress: revealProgress)
+            .onAppear {
+                revealProgress = 0.0
+                withAnimation(.spring(response: 0.52, dampingFraction: 0.86)) {
+                    revealProgress = 1.0
+                }
+            }
+            .onChange(of: layout.key.arenaID) {
+                revealProgress = 0.0
+                withAnimation(.spring(response: 0.52, dampingFraction: 0.86)) {
+                    revealProgress = 1.0
+                }
+            }
+    }
+}
 
-                if item.rect.width >= 76 && item.rect.height >= 34 {
-                    let text = Text("\(item.name)\n\(SizeFormatter.string(fromBytes: item.size))")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.92))
-                    context.draw(
-                        text,
-                        in: item.rect.insetBy(dx: 6, dy: 4)
-                    )
+private struct TreemapAnimatedCanvas: View, @MainActor Animatable {
+    let layout: TreemapLayout
+    var progress: Double
+
+    var animatableData: Double {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    var body: some View {
+        Canvas { context, _ in
+            let p = max(0.0, min(1.0, progress))
+            let totalCount = max(1, layout.rects.count)
+
+            for (idx, item) in layout.rects.enumerated() {
+                let stagger = min(0.45, Double(idx) / Double(totalCount) * 0.45)
+                let duration = max(0.35, 1.0 - stagger)
+                let rawTileP = max(0.0, min(1.0, (p - stagger) / duration))
+                let tileP = 1.0 - pow(1.0 - rawTileP, 3.0)
+                guard tileP > 0.01 else { continue }
+
+                let scale = CGFloat(0.90 + 0.10 * tileP)
+                let cx = item.rect.midX
+                let cy = item.rect.midY
+                let w = item.rect.width * scale
+                let h = item.rect.height * scale
+                let scaledRect = CGRect(x: cx - w * 0.5, y: cy - h * 0.5, width: w, height: h)
+
+                let path = RoundedRectangle(cornerRadius: item.depth == 0 ? 5 : 3).path(in: scaledRect)
+                if item.isHeaderOnly {
+                    // Container folder: render subtle tinted frame + header strip so nested tiles shine inside.
+                    context.fill(path, with: .color(item.fillColor.opacity(0.28 * tileP)))
+                    context.stroke(path, with: .color(item.fillColor.opacity(0.85 * tileP)), lineWidth: 1.0)
+                    if scaledRect.width >= 54 && tileP > 0.45 {
+                        let textAlpha = min(1.0, (tileP - 0.45) * 1.8)
+                        let headerText = Text("\(item.name)  \(SizeFormatter.string(fromBytes: item.size))")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.95 * textAlpha))
+                        let headerRect = CGRect(
+                            x: scaledRect.minX + 5,
+                            y: scaledRect.minY + 2,
+                            width: max(0, scaledRect.width - 10),
+                            height: TreemapLayout.headerHeight - 2
+                        )
+                        context.draw(headerText, in: headerRect)
+                    }
+                } else {
+                    context.fill(path, with: .color(item.fillColor.opacity(tileP)))
+                    context.stroke(path, with: .color(Color.black.opacity(0.42 * tileP)), lineWidth: 0.8)
+
+                    if scaledRect.width >= 68 && scaledRect.height >= 32 && tileP > 0.5 {
+                        let textAlpha = (tileP - 0.5) * 2.0
+                        let text = Text("\(item.name)\n\(SizeFormatter.string(fromBytes: item.size))")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.94 * textAlpha))
+                        context.draw(
+                            text,
+                            in: scaledRect.insetBy(dx: 5, dy: 4)
+                        )
+                    }
                 }
             }
         }
-        .drawingGroup()
     }
 }
