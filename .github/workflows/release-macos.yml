@@ -105,7 +105,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="${{ github.event.inputs.tag || github.ref_name }}"
-          gh release upload "$TAG" "Sectr-macOS-$TAG.zip" "Sectr-macOS-$TAG.dmg" --clobber
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Sectr $TAG" --generate-notes
+          if [ "$HAS_SIGNING" = "true" ]; then
+            gh release upload "$TAG" "Sectr-macOS-$TAG.zip" "Sectr-macOS-$TAG.dmg" --clobber
+          else
+            EXISTING_ASSETS=$(gh release view "$TAG" --json assets --jq '.assets | length')
+            if [ "$EXISTING_ASSETS" -eq 0 ]; then
+              gh release upload "$TAG" "Sectr-macOS-$TAG.zip" "Sectr-macOS-$TAG.dmg"
+            else
+              echo "Skipping unsigned upload because signed assets are already attached to $TAG."
+            fi
+          fi
 
       - name: Update Homebrew tap
         if: env.HAS_TAP_KEY == 'true'

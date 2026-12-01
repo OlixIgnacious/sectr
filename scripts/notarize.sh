@@ -12,7 +12,7 @@ EXPORT_DIR="${EXPORT_DIR:-/tmp/sectr-export}"
 APP_PATH="${EXPORT_DIR}/Sectr.app"
 VERSION="${VERSION:-1.0.0}"
 ZIP_PATH="${ZIP_PATH:-/tmp/Sectr-macOS-v${VERSION}.zip}"
-DMG_PATH="${DMG_PATH:-/tmp/Sectr-v${VERSION}.dmg}"
+DMG_PATH="${DMG_PATH:-/tmp/Sectr-macOS-v${VERSION}.dmg}"
 
 DEVELOPER_ID="${DEVELOPER_ID:-$(security find-identity -v -p codesigning 2>/dev/null | grep 'Developer ID Application' | head -1 | awk -F'"' '{print $2}')}"
 NOTARY_PROFILE="${NOTARY_PROFILE:-}"
