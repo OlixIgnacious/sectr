@@ -463,6 +463,7 @@ public enum DevBloatScanner {
 
     /// Queries `ollama list` if installed so users can remove individual models cleanly.
     public static func fetchOllamaModels() async -> [OllamaModelEntry] {
+        guard !DistributionProfile.isAppStore else { return [] }
         guard let ollamaPath = resolveToolPath(candidates: [
             "/usr/local/bin/ollama",
             "/opt/homebrew/bin/ollama",
@@ -510,7 +511,16 @@ public enum DevBloatScanner {
 
     /// Runs a safe CLI cleanup command and reports actual `statfs` delta + local snapshot advisory.
     public static func runCLICleanup(executablePath: String, arguments: [String]) async -> CLICleanupResult {
-        await Task.detached(priority: .userInitiated) {
+        if DistributionProfile.isAppStore {
+            return CLICleanupResult(
+                exitCode: 1,
+                output: "",
+                statfsDeltaBytes: nil,
+                localSnapshotCount: 0,
+                advisoryMessage: "Direct CLI execution is disabled in the Mac App Store edition. Copy and run the command in Terminal."
+            )
+        }
+        return await Task.detached(priority: .userInitiated) {
             let beforeCap = VolumeTelemetry.statfsCapacity(path: "/")
             let snapshots = VolumeTelemetry.localSnapshotNames(mountPoint: "/")
 

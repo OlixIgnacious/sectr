@@ -329,11 +329,21 @@ public struct DevBloatView: View {
                             Text(m.sizeLabel)
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(.secondary)
+                            #if APP_STORE
+                            Button("Copy `rm`") {
+                                let cmd = "ollama rm \(m.name)"
+                                FileActions.copyToPasteboard(cmd)
+                                model.lastActionMessage = "Copied: \(cmd)"
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                            #else
                             Button("Remove") {
                                 pendingOllamaDelete = m
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.mini)
+                            #endif
                         }
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
@@ -387,6 +397,14 @@ public struct DevBloatView: View {
             .controlSize(.small)
 
         case .cliCommand(let exe, let args, let cmd, let note):
+            #if APP_STORE
+            Button("Copy Command") {
+                FileActions.copyToPasteboard(cmd)
+                model.lastActionMessage = "Copied: \(cmd)"
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            #else
             if let exe {
                 Button("Run CLI…") {
                     pendingCLIItem = (finding.ruleName, exe, args, cmd, note)
@@ -401,6 +419,7 @@ public struct DevBloatView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
             }
+            #endif
 
         case .revealOnly:
             Button("Reveal") {

@@ -110,6 +110,7 @@ public final class AppModel {
     public var fdaGranted: Bool = true
     public var approximatePurgeableBytes: UInt64?
     public var requiresFullRescanAlert: Bool = false
+    public let bookmarks = SecurityScopedBookmarkManager()
 
     private let snapshotStore: SnapshotStore?
     private var activeCancellation: ScanCancellationToken?
@@ -126,7 +127,14 @@ public final class AppModel {
     }
 
     public init() {
+        #if APP_STORE
+        DistributionProfile.configure(.appStore)
+        self.fdaGranted = true
+        bookmarks.restoreSavedBookmarks()
+        #else
+        DistributionProfile.configure(.direct)
         self.fdaGranted = Permissions.hasFullDiskAccess()
+        #endif
         self.snapshotStore = try? SnapshotStore()
         if FeatureFlags.cloudAuditEnabled {
             self.s3Configs = KeychainStore.load([S3Credentials].self, account: "s3-configs-list") ?? []
@@ -136,6 +144,7 @@ public final class AppModel {
         loadPersistedSnapshotIfPresent()
         refreshStoredScansAndDiff()
 
+        #if !APP_STORE
         NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification,
             object: nil,
@@ -145,10 +154,13 @@ public final class AppModel {
                 self?.refreshFDAStatus()
             }
         }
+        #endif
     }
 
     public func refreshFDAStatus() {
+        #if !APP_STORE
         fdaGranted = Permissions.hasFullDiskAccess()
+        #endif
     }
 
     public var collectorTotalBytes: UInt64 {
@@ -175,6 +187,27 @@ public final class AppModel {
     }
 
     public func startScan(target: ScanTarget, workers: Int = 8, qos: ScanQoS = .userInitiated) {
+        #if APP_STORE
+        let resolvedTarget: ScanTarget
+        switch target {
+        case .macintoshHD:
+            if let granted = bookmarks.grantedLocations.first?.url {
+                bookmarks.ensureAccess(for: granted)
+                resolvedTarget = .folder(granted)
+            } else {
+                statusBanner = "Choose a folder or volume to scan."
+                return
+            }
+        case .folder(let url):
+            _ = bookmarks.saveAndActivate(url: url)
+            resolvedTarget = .folder(url)
+        }
+        let skipTCC = false
+        #else
+        let resolvedTarget = target
+        let skipTCC = true
+        #endif
+
         cancelActiveScan()
         fsWatcher?.stop()
         fsWatcher = nil
@@ -199,14 +232,14 @@ public final class AppModel {
             let scanner = LocalAPFSScanner()
             let options = ScanOptions(
                 workerCount: workers,
-                skipTCCProtectedWhenNoFDA: true,
+                skipTCCProtectedWhenNoFDA: skipTCC,
                 enableCloneAccounting: true,
                 includeTelemetryVirtualSlices: true,
                 qos: qos
             )
             do {
                 let snapshot = try await scanner.scan(
-                    target: target,
+                    target: resolvedTarget,
                     options: options,
                     cancellation: token
                 ) { [weak self] prog in
@@ -286,7 +319,13 @@ public final class AppModel {
                 return
             }
         }
+        #if APP_STORE
+        if let firstGranted = bookmarks.grantedLocations.first?.url {
+            startScan(target: .folder(firstGranted), workers: 4, qos: .backgroundThrottled)
+        }
+        #else
         startScan(target: .macintoshHD, workers: 4, qos: .backgroundThrottled)
+        #endif
     }
 
     private func installSnapshot(_ snapshot: DiskSnapshot, startWatcher: Bool) {
@@ -410,7 +449,7 @@ public final class AppModel {
             let trashedSet = Set(itemsToTrash.map(\.diskPath).filter { !failedSet.contains($0) })
 
             if let overlay {
-                let trashDiskPath = NSHomeDirectory() + "/.Trash"
+                let trashDiskPath = Permissions.realHomeDirectory() + "/.Trash"
                 let dataTrashPath = "/System/Volumes/Data" + trashDiskPath
                 let trashRef = overlay.resolveRef(forDiskPath: trashDiskPath)
                     ?? overlay.resolveRef(forDiskPath: dataTrashPath)

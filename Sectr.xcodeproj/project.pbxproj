@@ -17,10 +17,28 @@
 		AA0000010000000000000008 /* SidebarListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000008 /* SidebarListView.swift */; };
 		AA0000010000000000000009 /* CollectorDrawerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000009 /* CollectorDrawerView.swift */; };
 		AA000001000000000000000A /* MainWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000000A /* MainWorkspaceView.swift */; };
+		AA000001000000000000000B /* SectrCore in Frameworks */ = {isa = PBXBuildFile; productRef = DD0000010000000000000001 /* SectrCore */; };
 		AA000001000000000000000C /* SnapshotDiffView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000000D /* SnapshotDiffView.swift */; };
 		AA000001000000000000000D /* DevBloatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000000E /* DevBloatView.swift */; };
 		AA000001000000000000000E /* CloudSourcesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000000F /* CloudSourcesView.swift */; };
-		AA000001000000000000000B /* SectrCore in Frameworks */ = {isa = PBXBuildFile; productRef = DD0000010000000000000001 /* SectrCore */; };
+		AA000001000000000000000F /* SecurityScopedBookmarks.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000011 /* SecurityScopedBookmarks.swift */; };
+		AA0000010000000000000010 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000010 /* Assets.xcassets */; };
+		AA0000020000000000000001 /* SectrApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000001 /* SectrApp.swift */; };
+		AA0000020000000000000002 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000002 /* AppModel.swift */; };
+		AA0000020000000000000003 /* MenuBarMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000003 /* MenuBarMonitor.swift */; };
+		AA0000020000000000000004 /* MenuBarPopoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000004 /* MenuBarPopoverView.swift */; };
+		AA0000020000000000000005 /* ChartLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000005 /* ChartLayout.swift */; };
+		AA0000020000000000000006 /* SunburstCanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000006 /* SunburstCanvasView.swift */; };
+		AA0000020000000000000007 /* TreemapCanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000007 /* TreemapCanvasView.swift */; };
+		AA0000020000000000000008 /* SidebarListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000008 /* SidebarListView.swift */; };
+		AA0000020000000000000009 /* CollectorDrawerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000009 /* CollectorDrawerView.swift */; };
+		AA000002000000000000000A /* MainWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000000A /* MainWorkspaceView.swift */; };
+		AA000002000000000000000B /* SectrCore in Frameworks */ = {isa = PBXBuildFile; productRef = DD0000010000000000000002 /* SectrCore */; };
+		AA000002000000000000000C /* SnapshotDiffView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000000D /* SnapshotDiffView.swift */; };
+		AA000002000000000000000D /* DevBloatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000000E /* DevBloatView.swift */; };
+		AA000002000000000000000E /* CloudSourcesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000000F /* CloudSourcesView.swift */; };
+		AA000002000000000000000F /* SecurityScopedBookmarks.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000011 /* SecurityScopedBookmarks.swift */; };
+		AA0000020000000000000010 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000010 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -40,6 +58,10 @@
 		BB000001000000000000000D /* SnapshotDiffView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnapshotDiffView.swift; sourceTree = "<group>"; };
 		BB000001000000000000000E /* DevBloatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevBloatView.swift; sourceTree = "<group>"; };
 		BB000001000000000000000F /* CloudSourcesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudSourcesView.swift; sourceTree = "<group>"; };
+		BB0000010000000000000010 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		BB0000010000000000000011 /* SecurityScopedBookmarks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecurityScopedBookmarks.swift; sourceTree = "<group>"; };
+		BB0000010000000000000012 /* Sectr-AppStore.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "Sectr-AppStore.entitlements"; sourceTree = "<group>"; };
+		BB0000020000000000000000 /* Sectr App Store.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Sectr.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -48,6 +70,14 @@
 			buildActionMask = 2147483647;
 			files = (
 				AA000001000000000000000B /* SectrCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		CC0000020000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA000002000000000000000B /* SectrCore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -66,8 +96,10 @@
 			isa = PBXGroup;
 			children = (
 				BB0000010000000000000001 /* SectrApp.swift */,
+				BB0000010000000000000010 /* Assets.xcassets */,
 				BB000001000000000000000B /* Info.plist */,
 				BB000001000000000000000C /* Sectr.entitlements */,
+				BB0000010000000000000012 /* Sectr-AppStore.entitlements */,
 				EE0000010000000000000003 /* State */,
 				EE0000010000000000000004 /* Views */,
 			);
@@ -78,6 +110,7 @@
 			isa = PBXGroup;
 			children = (
 				BB0000010000000000000000 /* Sectr.app */,
+				BB0000020000000000000000 /* Sectr App Store.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -87,6 +120,7 @@
 			children = (
 				BB0000010000000000000002 /* AppModel.swift */,
 				BB0000010000000000000003 /* MenuBarMonitor.swift */,
+				BB0000010000000000000011 /* SecurityScopedBookmarks.swift */,
 			);
 			path = State;
 			sourceTree = "<group>";
@@ -133,6 +167,7 @@
 			buildPhases = (
 				220000010000000000000001 /* Sources */,
 				CC0000010000000000000001 /* Frameworks */,
+				660000010000000000000001 /* Resources */,
 			);
 			buildRules = (
 			);
@@ -146,6 +181,26 @@
 			productReference = BB0000010000000000000000 /* Sectr.app */;
 			productType = "com.apple.product-type.application";
 		};
+		FF0000020000000000000001 /* Sectr App Store */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 110000020000000000000002 /* Build configuration list for PBXNativeTarget "Sectr App Store" */;
+			buildPhases = (
+				220000020000000000000001 /* Sources */,
+				CC0000020000000000000001 /* Frameworks */,
+				660000020000000000000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "Sectr App Store";
+			packageProductDependencies = (
+				DD0000010000000000000002 /* SectrCore */,
+			);
+			productName = Sectr;
+			productReference = BB0000020000000000000000 /* Sectr App Store.app */;
+			productType = "com.apple.product-type.application";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -157,6 +212,9 @@
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					FF0000010000000000000001 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+					FF0000020000000000000001 = {
 						CreatedOnToolsVersion = 16.0;
 					};
 				};
@@ -178,9 +236,29 @@
 			projectRoot = "";
 			targets = (
 				FF0000010000000000000001 /* Sectr */,
+				FF0000020000000000000001 /* Sectr App Store */,
 			);
 		};
 /* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		660000010000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000010000000000000010 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		660000020000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000020000000000000010 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		220000010000000000000001 /* Sources */ = {
@@ -200,6 +278,28 @@
 				AA000001000000000000000C /* SnapshotDiffView.swift in Sources */,
 				AA000001000000000000000D /* DevBloatView.swift in Sources */,
 				AA000001000000000000000E /* CloudSourcesView.swift in Sources */,
+				AA000001000000000000000F /* SecurityScopedBookmarks.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		220000020000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000020000000000000001 /* SectrApp.swift in Sources */,
+				AA0000020000000000000002 /* AppModel.swift in Sources */,
+				AA0000020000000000000003 /* MenuBarMonitor.swift in Sources */,
+				AA0000020000000000000004 /* MenuBarPopoverView.swift in Sources */,
+				AA0000020000000000000005 /* ChartLayout.swift in Sources */,
+				AA0000020000000000000006 /* SunburstCanvasView.swift in Sources */,
+				AA0000020000000000000007 /* TreemapCanvasView.swift in Sources */,
+				AA0000020000000000000008 /* SidebarListView.swift in Sources */,
+				AA0000020000000000000009 /* CollectorDrawerView.swift in Sources */,
+				AA000002000000000000000A /* MainWorkspaceView.swift in Sources */,
+				AA000002000000000000000C /* SnapshotDiffView.swift in Sources */,
+				AA000002000000000000000D /* DevBloatView.swift in Sources */,
+				AA000002000000000000000E /* CloudSourcesView.swift in Sources */,
+				AA000002000000000000000F /* SecurityScopedBookmarks.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -245,6 +345,7 @@
 		550000010000000000000003 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = SectrApp/Sectr.entitlements;
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
@@ -268,6 +369,7 @@
 		550000010000000000000004 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = SectrApp/Sectr.entitlements;
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
@@ -284,6 +386,84 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.sectr.app;
 				PRODUCT_NAME = Sectr;
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		550000020000000000000003 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = "SectrApp/Sectr-AppStore.entitlements";
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CONFIGURATION_BUILD_DIR = "$(BUILD_DIR)/$(CONFIGURATION)-appstore";
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = NO;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(BUILD_DIR)/$(CONFIGURATION)",
+					"$(BUILD_DIR)/$(CONFIGURATION)/PackageFrameworks",
+				);
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = SectrApp/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				LIBRARY_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(BUILD_DIR)/$(CONFIGURATION)",
+				);
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sectr.app;
+				PRODUCT_NAME = Sectr;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "APP_STORE $(inherited)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_INCLUDE_PATHS = (
+					"$(inherited)",
+					"$(BUILD_DIR)/$(CONFIGURATION)",
+				);
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		550000020000000000000004 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = "SectrApp/Sectr-AppStore.entitlements";
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CONFIGURATION_BUILD_DIR = "$(BUILD_DIR)/$(CONFIGURATION)-appstore";
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = NO;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(BUILD_DIR)/$(CONFIGURATION)",
+					"$(BUILD_DIR)/$(CONFIGURATION)/PackageFrameworks",
+				);
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = SectrApp/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				LIBRARY_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(BUILD_DIR)/$(CONFIGURATION)",
+				);
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sectr.app;
+				PRODUCT_NAME = Sectr;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "APP_STORE $(inherited)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_INCLUDE_PATHS = (
+					"$(inherited)",
+					"$(BUILD_DIR)/$(CONFIGURATION)",
+				);
 				SWIFT_VERSION = 6.0;
 			};
 			name = Release;
@@ -309,6 +489,15 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		110000020000000000000002 /* Build configuration list for PBXNativeTarget "Sectr App Store" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				550000020000000000000003 /* Debug */,
+				550000020000000000000004 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
@@ -320,6 +509,11 @@
 
 /* Begin XCSwiftPackageProductDependency section */
 		DD0000010000000000000001 /* SectrCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 440000010000000000000001 /* XCLocalSwiftPackageReference "." */;
+			productName = SectrCore;
+		};
+		DD0000010000000000000002 /* SectrCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 440000010000000000000001 /* XCLocalSwiftPackageReference "." */;
 			productName = SectrCore;

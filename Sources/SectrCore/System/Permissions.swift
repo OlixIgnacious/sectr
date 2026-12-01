@@ -2,10 +2,22 @@ import Foundation
 
 /// Full Disk Access detection and non-FDA TCC-safe path exclusion rules.
 public enum Permissions {
+    /// Resolves the actual user home directory even inside an App Sandbox container.
+    public static func realHomeDirectory() -> String {
+        if let pw = getpwuid(getuid()), let dir = pw.pointee.pw_dir {
+            return String(cString: dir)
+        }
+        return NSHomeDirectory()
+    }
+
     /// Checks whether the current process has Full Disk Access using non-destructive TCC probes.
-    /// Never guesses SIP vs TCC from `errno`; used as the single source of truth for the FDA banner.
+    /// Never guesses SIP vs TCC from `errno`; returns `true` immediately in App Store sandbox builds
+    /// where access is governed strictly by Powerbox (`NSOpenPanel`) and security-scoped bookmarks.
     public static func hasFullDiskAccess() -> Bool {
-        let home = NSHomeDirectory()
+        if DistributionProfile.isAppStore {
+            return true
+        }
+        let home = realHomeDirectory()
         let probePaths = [
             "/Library/Application Support/com.apple.TCC/TCC.db",
             home + "/Library/Safari/Bookmarks.plist",

@@ -226,4 +226,21 @@ struct LocalScannerTests {
             try? FileManager.default.removeItem(at: url)
         }
     }
+
+    @Test("DistributionProfile appStore disables FDA probes and external CLI execution")
+    func distributionProfileAppStoreGuards() async {
+        let previous = DistributionProfile.current
+        defer { DistributionProfile.configure(previous) }
+
+        DistributionProfile.configure(.appStore)
+        #expect(DistributionProfile.isAppStore)
+        #expect(Permissions.hasFullDiskAccess() == true)
+        #expect(VolumeTelemetry.localSnapshotNames(mountPoint: "/").isEmpty)
+        #expect(VolumeTelemetry.apfsContainerReport() == nil)
+        #expect(await DevBloatScanner.fetchOllamaModels().isEmpty)
+
+        let cli = await DevBloatScanner.runCLICleanup(executablePath: "/usr/bin/true", arguments: [])
+        #expect(cli.exitCode != 0)
+        #expect(cli.advisoryMessage.contains("Mac App Store"))
+    }
 }

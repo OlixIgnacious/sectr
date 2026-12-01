@@ -12,9 +12,11 @@ public struct MainWorkspaceView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
+            #if !APP_STORE
             if !model.fdaGranted {
                 fdaBanner
             }
+            #endif
             if model.requiresFullRescanAlert {
                 rescanBanner
             }
@@ -63,6 +65,33 @@ public struct MainWorkspaceView: View {
         .navigationTitle("")
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
+                #if APP_STORE
+                Button {
+                    model.activeTab = .explorer
+                    pickFolderAndScan()
+                } label: {
+                    Label("Scan Folder or Volume", systemImage: "folder.badge.plus")
+                }
+                .help("Choose a folder or volume to scan")
+                .disabled(model.isScanning)
+
+                if !model.bookmarks.grantedLocations.isEmpty {
+                    Menu {
+                        ForEach(model.bookmarks.grantedLocations) { loc in
+                            Button {
+                                model.activeTab = .explorer
+                                model.startScan(target: .folder(loc.url))
+                            } label: {
+                                Label(loc.displayName, systemImage: "externaldrive")
+                            }
+                        }
+                    } label: {
+                        Label("Saved Locations", systemImage: "bookmark")
+                    }
+                    .help("Rescan previously granted folders or volumes")
+                    .disabled(model.isScanning)
+                }
+                #else
                 Button {
                     model.activeTab = .explorer
                     model.startScan(target: .macintoshHD)
@@ -80,6 +109,7 @@ public struct MainWorkspaceView: View {
                 }
                 .help("Scan Folder…")
                 .disabled(model.isScanning)
+                #endif
             }
 
             ToolbarItem(placement: .principal) {
@@ -235,6 +265,26 @@ public struct MainWorkspaceView: View {
                     .foregroundStyle(.secondary)
                 Text("Sectr Disk Analyzer")
                     .font(.title2.weight(.semibold))
+                #if APP_STORE
+                Text("Select a folder or volume to inspect disk usage—Sectr remembers granted locations securely.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 460)
+                HStack(spacing: 12) {
+                    Button("Choose Folder or Volume…") {
+                        pickFolderAndScan()
+                    }
+                    .buttonStyle(.borderedProminent)
+
+                    if let saved = model.bookmarks.grantedLocations.first {
+                        Button("Scan \(saved.displayName)") {
+                            model.startScan(target: .folder(saved.url))
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+                #else
                 Text("Fast APFS scanner with live FSEvents tracking and 120Hz visualization.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -248,6 +298,7 @@ public struct MainWorkspaceView: View {
                     }
                     .buttonStyle(.bordered)
                 }
+                #endif
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -351,7 +402,13 @@ public struct MainWorkspaceView: View {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
+        #if APP_STORE
+        panel.prompt = "Grant & Scan"
+        panel.message = "Choose any folder or Macintosh HD to grant Sectr access and start scanning."
+        panel.directoryURL = URL(fileURLWithPath: Permissions.realHomeDirectory())
+        #else
         panel.prompt = "Scan Folder"
+        #endif
         if panel.runModal() == .OK, let url = panel.url {
             model.startScan(target: .folder(url))
         }

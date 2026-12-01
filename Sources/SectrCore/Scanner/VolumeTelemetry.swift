@@ -104,8 +104,9 @@ public enum VolumeTelemetry {
     }
 
     /// Lists local APFS Time Machine snapshot names via `tmutil listlocalsnapshots /`.
-    /// Note: `tmutil` provides names/dates only, not per-snapshot sizes.
+    /// Note: `tmutil` provides names/dates only, not per-snapshot sizes. Skipped in App Store sandbox builds.
     public static func localSnapshotNames(mountPoint: String = "/") -> [String] {
+        guard !DistributionProfile.isAppStore else { return [] }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/tmutil")
         process.arguments = ["listlocalsnapshots", mountPoint]
@@ -132,7 +133,9 @@ public enum VolumeTelemetry {
     }
 
     /// Runs `diskutil apfs list -plist <container>` once per full scan to read mounted & unmounted APFS volume usage.
+    /// Skipped in App Store sandbox builds to avoid restricted subprocess invocation.
     public static func apfsContainerReport(forDataMount dataMount: String = "/System/Volumes/Data") -> APFSContainerReport? {
+        guard !DistributionProfile.isAppStore else { return nil }
         let containerRef = apfsContainerReference(forPath: dataMount)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/sbin/diskutil")

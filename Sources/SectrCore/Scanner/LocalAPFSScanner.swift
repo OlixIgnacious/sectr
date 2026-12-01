@@ -47,7 +47,7 @@ public final class LocalAPFSScanner: StorageProvider, @unchecked Sendable {
             let standardized = url.standardizedFileURL.path
             scanRootPath = standardized
             rootDisplayPath = standardized
-            rootName = url.lastPathComponent.isEmpty ? standardized : url.lastPathComponent
+            rootName = standardized == "/" ? "Macintosh HD" : (url.lastPathComponent.isEmpty ? standardized : url.lastPathComponent)
             stripPrefix = nil
             isFullDataVolume = false
         }
