@@ -1,0 +1,337 @@
+import AppKit
+import SectrCore
+import SwiftUI
+
+public struct MainWorkspaceView: View {
+    @Bindable var model: AppModel
+    @State private var isSearchFocused: Bool = false
+
+    public init(model: AppModel) {
+        self.model = model
+    }
+
+    public var body: some View {
+        VStack(spacing: 0) {
+            if !model.fdaGranted {
+                fdaBanner
+            }
+            if model.requiresFullRescanAlert {
+                rescanBanner
+            }
+            if let msg = model.lastActionMessage {
+                actionFeedbackBanner(msg)
+            }
+
+            switch model.activeTab {
+            case .explorer:
+                HSplitView {
+                    chartArea
+                        .frame(minWidth: 440, maxWidth: .infinity, maxHeight: .infinity)
+
+                    SidebarListView(model: model)
+                        .frame(minWidth: 300, idealWidth: 340, maxWidth: 460, maxHeight: .infinity)
+                }
+            case .snapshots:
+                SnapshotDiffView(model: model)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .devBloat:
+                DevBloatView(model: model)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .cloud:
+                CloudSourcesView(model: model)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+
+            if model.isCollectorExpanded || !model.collectorItems.isEmpty {
+                Divider()
+                CollectorDrawerView(model: model)
+            }
+
+            Divider()
+            statusFooter
+        }
+        .navigationTitle("")
+        .toolbar {
+            ToolbarItemGroup(placement: .navigation) {
+                Button {
+                    model.activeTab = .explorer
+                    model.startScan(target: .macintoshHD)
+                } label: {
+                    Label("Scan Macintosh HD", systemImage: "internaldrive")
+                }
+                .help("Scan Macintosh HD")
+                .disabled(model.isScanning)
+
+                Button {
+                    model.activeTab = .explorer
+                    pickFolderAndScan()
+                } label: {
+                    Label("Scan Folder", systemImage: "folder")
+                }
+                .help("Scan Folder…")
+                .disabled(model.isScanning)
+            }
+
+            ToolbarItem(placement: .principal) {
+                Picker("Section", selection: $model.activeTab) {
+                    ForEach(WorkspaceTab.allCases, id: \.self) { tab in
+                        Text(tab.rawValue).tag(tab)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+            }
+
+            ToolbarItemGroup(placement: .primaryAction) {
+                TextField("Search files…", text: $model.searchQuery)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 150)
+
+                Button {
+                    model.isCollectorExpanded.toggle()
+                } label: {
+                    if model.collectorItems.isEmpty {
+                        Label("Collector", systemImage: "tray.full")
+                    } else {
+                        Label("Collector (\(model.collectorItems.count))", systemImage: "tray.full.fill")
+                    }
+                }
+                .help("Toggle Collector drawer")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var chartArea: some View {
+        if model.isScanning {
+            VStack(spacing: 14) {
+                ProgressView()
+                    .controlSize(.large)
+
+                if model.isBackgroundThrottledScan {
+                    Text("Scanning slowly in background (low-priority I/O)…")
+                        .font(.headline)
+                } else {
+                    Text("Scanning filesystem…")
+                        .font(.headline)
+                }
+
+                if let prog = model.scanProgress {
+                    Text("\(prog.filesScanned.formatted()) files • \(prog.directoriesScanned.formatted()) dirs • \(SizeFormatter.string(fromBytes: prog.bytesScanned))")
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    Text(prog.currentPath)
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: 420)
+                }
+
+                Button("Cancel Scan") {
+                    model.cancelActiveScan()
+                }
+                .buttonStyle(.bordered)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if let overlay = model.overlay, let zoomRoot = model.zoomRoot {
+            VStack(spacing: 0) {
+                HStack(spacing: 10) {
+                    Picker("View", selection: $model.chartMode) {
+                        ForEach(ChartViewMode.allCases, id: \.self) { mode in
+                            Text(mode.rawValue).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+
+                    Picker("Color", selection: $model.colorMode) {
+                        ForEach(ChartColorMode.allCases, id: \.self) { mode in
+                            Text(mode.rawValue).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+
+                    Spacer()
+
+                    if model.breadcrumbs.count > 1 {
+                        Button {
+                            model.stepUp()
+                        } label: {
+                            Label("Up", systemImage: "arrow.up.left")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+
+                    Toggle("Logical", isOn: $model.showLogicalSizes)
+                        .toggleStyle(.button)
+                        .controlSize(.small)
+                        .help("Toggle physical allocated blocks vs logical apparent file sizes")
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(Color(nsColor: .controlBackgroundColor).opacity(0.35))
+
+                Divider()
+
+                Group {
+                    switch model.chartMode {
+                    case .sunburst:
+                        SunburstCanvasView(
+                            overlay: overlay,
+                            zoomRoot: zoomRoot,
+                            colorMode: model.colorMode,
+                            showLogicalSizes: model.showLogicalSizes,
+                            onSelect: { model.selectedRef = $0 },
+                            onDrillDown: { model.drillDown(to: $0) },
+                            onStepUp: { model.stepUp() },
+                            onStage: { model.stageInCollector($0) }
+                        )
+                    case .treemap:
+                        TreemapCanvasView(
+                            overlay: overlay,
+                            zoomRoot: zoomRoot,
+                            colorMode: model.colorMode,
+                            showLogicalSizes: model.showLogicalSizes,
+                            onSelect: { model.selectedRef = $0 },
+                            onDrillDown: { model.drillDown(to: $0) },
+                            onStage: { model.stageInCollector($0) }
+                        )
+                    }
+                }
+                .padding(12)
+            }
+        } else {
+            VStack(spacing: 14) {
+                Image(systemName: "chart.pie.fill")
+                    .font(.system(size: 48))
+                    .foregroundStyle(.secondary)
+                Text("Sectr Disk Analyzer")
+                    .font(.title2.weight(.semibold))
+                Text("Fast APFS scanner with live FSEvents tracking and 120Hz visualization.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 12) {
+                    Button("Scan Macintosh HD") {
+                        model.startScan(target: .macintoshHD)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    Button("Choose Folder…") {
+                        pickFolderAndScan()
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private var fdaBanner: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.shield.fill")
+                .foregroundStyle(.orange)
+            Text("Full Disk Access is not enabled. Protected user folders (Desktop, Documents, Downloads, Containers, Mail, Photos) are skipped to avoid system prompts.")
+                .font(.caption)
+            Spacer()
+            Button("Grant Full Disk Access") {
+                FileActions.openFullDiskAccessSettings()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color.orange.opacity(0.12))
+    }
+
+    private var rescanBanner: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "arrow.triangle.2.circlepath")
+                .foregroundStyle(.blue)
+            Text("FSEvents history was dropped or wrapped while away. Run a full scan to ensure exact totals.")
+                .font(.caption)
+            Spacer()
+            Button("Rescan Now") {
+                model.startScan(target: .macintoshHD)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(Color.blue.opacity(0.10))
+    }
+
+    private func actionFeedbackBanner(_ message: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "info.circle.fill")
+                .foregroundStyle(.secondary)
+            Text(message)
+                .font(.caption)
+            Spacer()
+            Button("Dismiss") {
+                model.lastActionMessage = nil
+            }
+            .buttonStyle(.plain)
+            .font(.caption)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(Color.secondary.opacity(0.12))
+    }
+
+    private var statusFooter: some View {
+        HStack(spacing: 14) {
+            if let meta = model.overlay?.baseSnapshot.metadata {
+                Text("Scanned in \(String(format: "%.2fs", meta.scanDurationSeconds))")
+                Text("•")
+                Text("\(model.overlay?.baseSnapshot.nodeCount.formatted() ?? "0") entries")
+
+                if meta.inaccessibleCount > 0 {
+                    Text("•")
+                    let label = meta.fdaGranted ? "system-protected" : "skipped/protected"
+                    Text("\(meta.inaccessibleCount) \(label)")
+                        .foregroundStyle(.orange)
+                }
+                if meta.datalessDirCount > 0 || meta.datalessFileCount > 0 {
+                    Text("•")
+                    Text("\(meta.datalessFileCount) cloud files / \(meta.datalessDirCount) cloud dirs")
+                        .foregroundStyle(.cyan)
+                }
+                if meta.localSnapshotCount > 0 {
+                    Text("•")
+                    Text("\(meta.localSnapshotCount) local snapshots")
+                }
+                if let purgeable = model.approximatePurgeableBytes {
+                    Text("•")
+                    Text("Purgeable (approx.): \(SizeFormatter.string(fromBytes: purgeable))")
+                }
+            } else if let banner = model.statusBanner {
+                Text(banner)
+            } else {
+                Text("Ready")
+            }
+            Spacer()
+        }
+        .font(.caption2.monospacedDigit())
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 5)
+    }
+
+    public func pickFolderAndScan() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Scan Folder"
+        if panel.runModal() == .OK, let url = panel.url {
+            model.startScan(target: .folder(url))
+        }
+    }
+}

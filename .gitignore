@@ -1,0 +1,34 @@
+# Swift Package Manager
+.build/
+.swiftpm/
+Packages/
+Package.resolved
+
+# Xcode
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.moved-aside
+*.xcscmblueprint
+*.xccheckout
+*.xcresult
+
+# Build & Distribution Artifacts
+build/
+*.app
+*.xcarchive
+*.dmg
+*.dSYM
+*.dSYM.zip
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Local Secrets & Logs
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.log
