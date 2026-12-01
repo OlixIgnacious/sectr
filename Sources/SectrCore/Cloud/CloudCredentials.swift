@@ -50,7 +50,7 @@ public struct GoogleDriveTokens: Codable, Sendable, Equatable {
 }
 
 public enum KeychainStore {
-    private static let service = "com.sectr.app.cloud"
+    private static let service = "com.olixstudios.Sectr.cloud"
 
     public static func save<T: Encodable>(_ value: T, account: String) throws {
         let data = try JSONEncoder().encode(value)

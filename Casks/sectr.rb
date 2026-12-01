@@ -13,6 +13,6 @@ cask "sectr" do
 
   zap trash: [
     "~/Library/Application Support/Sectr",
-    "~/Library/Preferences/com.sectr.app.plist",
+    "~/Library/Preferences/com.olixstudios.Sectr.plist",
   ]
 end

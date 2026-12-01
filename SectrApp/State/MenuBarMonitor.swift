@@ -89,7 +89,7 @@ public final class MenuBarMonitor {
         scheduler = nil
         guard backgroundDailyScanEnabled else { return }
 
-        let bg = NSBackgroundActivityScheduler(identifier: "com.sectr.dailyBackgroundScan")
+        let bg = NSBackgroundActivityScheduler(identifier: "com.olixstudios.Sectr.dailyBackgroundScan")
         bg.repeats = true
         bg.interval = 86_400
         bg.tolerance = 3_600

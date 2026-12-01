@@ -359,7 +359,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MARKETING_VERSION = 1.0.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.sectr.app;
+				PRODUCT_BUNDLE_IDENTIFIER = com.olixstudios.Sectr;
 				PRODUCT_NAME = Sectr;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 6.0;
@@ -383,7 +383,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MARKETING_VERSION = 1.0.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.sectr.app;
+				PRODUCT_BUNDLE_IDENTIFIER = com.olixstudios.Sectr;
 				PRODUCT_NAME = Sectr;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 6.0;
@@ -417,7 +417,7 @@
 					"$(BUILD_DIR)/$(CONFIGURATION)",
 				);
 				MARKETING_VERSION = 1.0.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.sectr.app;
+				PRODUCT_BUNDLE_IDENTIFIER = com.olixstudios.Sectr;
 				PRODUCT_NAME = Sectr;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "APP_STORE $(inherited)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -456,7 +456,7 @@
 					"$(BUILD_DIR)/$(CONFIGURATION)",
 				);
 				MARKETING_VERSION = 1.0.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.sectr.app;
+				PRODUCT_BUNDLE_IDENTIFIER = com.olixstudios.Sectr;
 				PRODUCT_NAME = Sectr;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "APP_STORE $(inherited)";
 				SWIFT_EMIT_LOC_STRINGS = YES;

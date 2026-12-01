@@ -692,7 +692,7 @@ public final class AppModel {
         }
     }
 
-    public func signInGoogleDrive(clientID: String, redirectScheme: String = "com.sectr.app") {
+    public func signInGoogleDrive(clientID: String, redirectScheme: String = "com.olixstudios.Sectr") {
         guard FeatureFlags.cloudAuditEnabled else { return }
         Task {
             do {
