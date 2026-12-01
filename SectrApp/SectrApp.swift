@@ -150,10 +150,12 @@ private enum ScreenshotRunner {
             try? await Task.sleep(for: .milliseconds(700))
             saveWindowSnapshot(window, to: outURL.appendingPathComponent("growth-diff.png"))
 
-            // 5. Cloud & Audit
-            model.activeTab = .cloud
-            try? await Task.sleep(for: .milliseconds(700))
-            saveWindowSnapshot(window, to: outURL.appendingPathComponent("cloud-audit.png"))
+            // 5. Cloud & Audit (when enabled)
+            if FeatureFlags.cloudAuditEnabled {
+                model.activeTab = .cloud
+                try? await Task.sleep(for: .milliseconds(700))
+                saveWindowSnapshot(window, to: outURL.appendingPathComponent("cloud-audit.png"))
+            }
 
             // 6. Menu Bar Popover card
             let popoverView = MenuBarPopoverView(

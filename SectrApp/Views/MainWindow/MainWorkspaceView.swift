@@ -38,8 +38,18 @@ public struct MainWorkspaceView: View {
                 DevBloatView(model: model)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .cloud:
-                CloudSourcesView(model: model)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if FeatureFlags.cloudAuditEnabled {
+                    CloudSourcesView(model: model)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    HSplitView {
+                        chartArea
+                            .frame(minWidth: 440, maxWidth: .infinity, maxHeight: .infinity)
+
+                        SidebarListView(model: model)
+                            .frame(minWidth: 300, idealWidth: 340, maxWidth: 460, maxHeight: .infinity)
+                    }
+                }
             }
 
             if model.isCollectorExpanded || !model.collectorItems.isEmpty {
@@ -74,7 +84,7 @@ public struct MainWorkspaceView: View {
 
             ToolbarItem(placement: .principal) {
                 HStack(spacing: 2) {
-                    ForEach(WorkspaceTab.allCases, id: \.self) { tab in
+                    ForEach(WorkspaceTab.visibleTabs, id: \.self) { tab in
                         Button {
                             model.activeTab = tab
                         } label: {

@@ -3,11 +3,22 @@ import Foundation
 import Observation
 import SectrCore
 
+public enum FeatureFlags {
+    /// Cloud Sources (Google Drive / S3) & Cross-Location Audit are deferred past this release.
+    public static let cloudAuditEnabled: Bool = false
+}
+
 public enum WorkspaceTab: String, CaseIterable, Sendable {
     case explorer = "Storage"
     case snapshots = "Growth Diff"
     case devBloat = "Dev & AI Bloat"
     case cloud = "Cloud & Audit"
+
+    public static var visibleTabs: [WorkspaceTab] {
+        FeatureFlags.cloudAuditEnabled
+            ? [.explorer, .snapshots, .devBloat, .cloud]
+            : [.explorer, .snapshots, .devBloat]
+    }
 }
 
 public enum ChartColorMode: String, CaseIterable, Sendable {
@@ -117,9 +128,11 @@ public final class AppModel {
     public init() {
         self.fdaGranted = Permissions.hasFullDiskAccess()
         self.snapshotStore = try? SnapshotStore()
-        self.s3Configs = KeychainStore.load([S3Credentials].self, account: "s3-configs-list") ?? []
-        self.googleDriveTokens = KeychainStore.load(GoogleDriveTokens.self, account: GoogleDriveProvider.keychainAccount)
-        self.driveForDesktopDetected = !GoogleDriveProvider.detectDriveForDesktopDirectories().isEmpty
+        if FeatureFlags.cloudAuditEnabled {
+            self.s3Configs = KeychainStore.load([S3Credentials].self, account: "s3-configs-list") ?? []
+            self.googleDriveTokens = KeychainStore.load(GoogleDriveTokens.self, account: GoogleDriveProvider.keychainAccount)
+            self.driveForDesktopDetected = !GoogleDriveProvider.detectDriveForDesktopDirectories().isEmpty
+        }
         loadPersistedSnapshotIfPresent()
         refreshStoredScansAndDiff()
 

@@ -1,56 +1,67 @@
+<div align="center">
+
 # Sectr
 
 **Native macOS Disk Analyzer, Growth Tracker, and Menu Bar Utility**
 
-[![Platform](https://img.shields.io/badge/macOS-15%2B%20(Sequoia)-000000?style=flat-square&logo=apple)](https://www.apple.com/macos/)
-[![Swift](https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square&logo=swift&logoColor=white)](https://swift.org)
-[![Architecture](https://img.shields.io/badge/Apple%20Silicon-Native-4A5568?style=flat-square)](#)
+[![macOS 15+](https://img.shields.io/badge/macOS-15%2B%20(Sequoia)-000000?style=flat-square&logo=apple)](https://www.apple.com/macos/)
+[![Swift 6](https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square&logo=swift&logoColor=white)](https://swift.org)
+[![Apple Silicon](https://img.shields.io/badge/Apple%20Silicon-Native-4A5568?style=flat-square)](#)
 
-![Sectr — Spectrum Sunburst Storage Analyzer](assets/screenshots/storage-sunburst.png)
+<img src="assets/screenshots/storage-sunburst.png" alt="Sectr — Spectrum Sunburst Storage Analyzer" width="900" />
 
-Sectr is a native Swift 6 + SwiftUI storage analyzer and persistent menu bar utility engineered for Apple Silicon Macs. It pairs a low-level Darwin `getattrlistbulk()` scanner and a 48-byte arena-allocated filesystem graph with instant `mmap` cold launches, live FSEvents patching, 120Hz `Canvas` visualization, SQLite growth diffing, safe developer/AI cache cleanup, and zero-backend cloud auditing.
+</div>
+
+**Sectr** is a native Swift 6 and SwiftUI disk analyzer engineered specifically for Apple Silicon and APFS. It pairs a low-level Darwin `getattrlistbulk()` parallel scanner and a 48-byte arena-allocated filesystem graph with sub-millisecond `mmap` cold launches, live FSEvents patching, 120Hz `Canvas` visualizations, SQLite snapshot growth diffing, and safety-tiered developer/AI cache cleanup.
 
 ---
 
-## Highlights
+## Key Capabilities
 
-- **Arena-Allocated Filesystem Graph (`48 B` / node):** Stores millions of entries in a flat `ContiguousArray<FileNode>` paired with a single UTF-8 filename buffer—eliminating ARC pointer-tree overhead and multi-second deallocation stalls.
-- **Instant Launch via `mmap`:** Persists compacted snapshots as raw binary (`nodes.bin`, `names.bin`, `manifest.json`) and maps them read-only on startup in **< 1 ms**.
-- **APFS-Accurate Local Scanning:** Scans `/System/Volumes/Data` cleanly with `ATTR_DIR_MOUNTSTATUS` boundary detection, deterministic hard-link deduplication, `FSOPT_ATTR_CMN_EXTENDED` pure-clone deduplication (`ATTR_CMNEXT_CLONEID` / `ATTR_CMNEXT_PRIVATESIZE`), `SF_DATALESS` detection, and `IOPOL_MATERIALIZE_DATALESS_FILES_OFF` to guarantee zero unintended iCloud/File Provider downloads.
-- **Live `ArenaOverlay` & `sinceWhen` FSEvents Replay:** Applies deletions, Trash renames, ancestor-propagated size deltas, and 1-level directory refreshes without copying the immutable snapshot, compacting on idle with `[NodeRef: NodeRef]` remapping.
-- **120Hz Layered `Canvas` UI:** Pairs a **Spectrum Sunburst** (`< 0.5°` `"Other"` aggregation, `O(1)` ring lookup, `O(log N)` polar hit-testing) and a **3-level Nested Squarified Treemap** (`< 2 px` culling) with spring bloom/cascade animations, isolating an `Equatable` cached base layer from a lightweight hover overlay plus capped VoiceOver support.
-- **Menu Bar Utility:** Persistent `MenuBarExtra` popover with sub-millisecond `fstatfs` capacity polling, `SMAppService.mainApp` Launch at Login, and `NSBackgroundActivityScheduler` daily scans with IOKit AC-power awareness.
-- **Storage Intelligence & Cloud Audit:** Bidirectional threshold-aware SQLite diffs (`SnapshotStore`), safety-tiered Dev/AI bloat cleanup with a category proportion bar (`DevBloatScanner`), native AWS SigV4 S3/R2/IDrive e2 + Google Drive PKCE providers, and `>= 50 MB` hash-verified cross-location auditing (`CrossAuditEngine`).
+- **48-Byte Arena Filesystem Graph:** Stores millions of entries in a flat `ContiguousArray<FileNode>` alongside a single contiguous UTF-8 filename buffer—eliminating ARC reference-counting overhead and multi-second deallocation stalls.
+- **Instant Launch via `mmap`:** Persists compacted snapshots to raw binary (`nodes.bin`, `names.bin`, `manifest.json`) and maps them read-only in **< 1 ms** (`1.9 MB` initial RSS).
+- **APFS-Accurate Local Scanning:** Scans `/System/Volumes/Data` cleanly with `ATTR_DIR_MOUNTSTATUS` boundary checks, deterministic hard-link attribution, `FSOPT_ATTR_CMN_EXTENDED` pure-clone deduplication (`ATTR_CMNEXT_CLONEID` / `ATTR_CMNEXT_PRIVATESIZE`), `SF_DATALESS` detection, and `IOPOL_MATERIALIZE_DATALESS_FILES_OFF` to guarantee zero unintended iCloud downloads.
+- **120Hz Layered `Canvas` UI:** Features an animated **Spectrum Sunburst** (`< 0.5°` `"Other"` aggregation, `O(1)` ring lookup, `O(log N)` polar hit-testing) and a **3-Level Nested Squarified Treemap** (`< 2 px` culling), isolating an `Equatable` base layer from a lightweight hover overlay plus VoiceOver support.
+- **Live `ArenaOverlay` & FSEvents Replay:** Applies deletions, Trash renames, ancestor size deltas, and 1-level directory refreshes on top of the immutable `mmap` snapshot, replaying missed `sinceWhen` history and compacting on idle.
+- **SQLite Growth Diffing (`SnapshotStore`):** Tracks scan history in WAL SQLite with bidirectional pruning thresholds so directories moving across the display threshold never generate false additions or deletions.
+- **Safety-Tiered Dev & AI Bloat Scanner (`DevBloatScanner`):** Detects package caches, build artifacts, simulators, and local LLM/diffusion weights (`Ollama`, `HuggingFace`, `DiffusionBee`, `LM Studio`), classifying targets into **Safe Cache**, **Project Artifact**, and **Caution** tiers.
+- **Persistent Menu Bar Utility:** Lightweight `MenuBarExtra` popover backed by sub-millisecond `fstatfs` polling, `SMAppService.mainApp` Launch at Login, and AC-power-aware `NSBackgroundActivityScheduler` daily scans.
 
 ---
 
 ## App Views
 
-| **3-Level Nested Squarified Treemap** | **Safety-Tiered Dev & AI Bloat** |
-| :---: | :---: |
-| ![Treemap View](assets/screenshots/storage-treemap.png) | ![Dev & AI Bloat View](assets/screenshots/dev-bloat.png) |
-| **Snapshot Growth Diff** | **Cloud Sources & Cross-Location Audit** |
-| ![Growth Diff View](assets/screenshots/growth-diff.png) | ![Cloud & Audit View](assets/screenshots/cloud-audit.png) |
-
-<details>
-<summary><strong>Menu Bar Popover Utility</strong> (live fstatfs monitor, recent delta, Dev/AI bloat shortcut & toggles)</summary>
-
-<p align="center">
-  <img src="assets/screenshots/menubar-popover.png" alt="Menu Bar Popover" width="320" />
-</p>
-
-</details>
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <strong>3-Level Nested Squarified Treemap</strong><br /><br />
+      <img src="assets/screenshots/storage-treemap.png" alt="Treemap View" />
+    </td>
+    <td align="center" width="50%">
+      <strong>Safety-Tiered Dev &amp; AI Bloat Cleaner</strong><br /><br />
+      <img src="assets/screenshots/dev-bloat.png" alt="Dev & AI Bloat View" />
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <strong>Snapshot Growth Diff</strong><br /><br />
+      <img src="assets/screenshots/growth-diff.png" alt="Growth Diff View" />
+    </td>
+    <td align="center" width="50%">
+      <strong>Menu Bar Storage Utility</strong><br /><br />
+      <img src="assets/screenshots/menubar-popover.png" alt="Menu Bar Popover" width="245" />
+    </td>
+  </tr>
+</table>
 
 ---
 
-## System Architecture
+## Architecture & Engine Design
 
 ```mermaid
 flowchart TB
-    subgraph Sources["Storage Providers"]
+    subgraph Sources["Local Telemetry & Scanning"]
         Local["LocalAPFSScanner (getattrlistbulk + Dedicated Threads)"]
-        GDrive["GoogleDriveProvider (REST v3 + OAuth 2.0 PKCE)"]
-        S3["S3Provider (Native AWS SigV4 + ListObjectsV2)"]
         Telemetry["VolumeTelemetry (fstatfs + diskutil apfs + tmutil)"]
     end
 
@@ -64,20 +75,17 @@ flowchart TB
 
     subgraph Intelligence["Intelligence & Actions"]
         SQLite["SnapshotStore (WAL SQLite + Bidirectional Threshold Diffs)"]
-        Bloat["DevBloatScanner (Outermost-Only + Action-Typed Rules)"]
-        Audit["CrossAuditEngine (>= 50 MB SHA-256 / MD5 / ETag Audit)"]
+        Bloat["DevBloatScanner (Outermost-Only + Safety-Tiered Rules)"]
         Search["ArenaSearch (Per-Name ASCII Fast Path + Unicode Fallback)"]
     end
 
     subgraph UI["SectrApp (SwiftUI + MenuBarExtra)"]
         Model["AppModel & MenuBarMonitor"]
         Canvas["Equatable Base Canvas (Sunburst / Treemap) + Isolated Hover Overlay"]
-        Views["SidebarList, CollectorDrawer, SnapshotDiff, DevBloat, CloudSources"]
+        Views["SidebarList, CollectorDrawer, SnapshotDiff, DevBloat"]
     end
 
     Local --> Builder
-    GDrive --> Builder
-    S3 --> Builder
     Telemetry --> Local
     Builder --> Snapshot
     Snapshot <--> Mmap
@@ -86,23 +94,18 @@ flowchart TB
     Overlay --> Search
     Overlay --> Bloat
     Snapshot --> SQLite
-    Snapshot --> Audit
     Overlay --> Model
     SQLite --> Model
     Bloat --> Model
-    Audit --> Model
     Search --> Model
     Model --> Canvas
     Model --> Views
 ```
 
----
+<details>
+<summary><strong>48-Byte <code>FileNode</code> Memory Layout &amp; Build Pipeline</strong></summary>
 
-## Core Data Model & Scan Pipeline
-
-### 48-Byte `FileNode` Layout
-
-`FileNode` is ordered largest-first (`MemoryLayout<FileNode>.stride == 48`) so contiguous arrays pack tightly with zero wasted alignment padding:
+`FileNode` fields are ordered largest-first (`MemoryLayout<FileNode>.stride == 48`) so contiguous arrays pack with zero alignment waste:
 
 | Field | Type | Size | Purpose |
 | :--- | :--- | :--- | :--- |
@@ -118,8 +121,6 @@ flowchart TB
 | `nameLength` | `UInt16` | 2 B | UTF-8 byte length |
 | `flags` | `NodeFlags` | 2 B | `isDirectory`, `isSymlink`, `isHardLinkDup`, `isDataless`, `isDatalessDir`, `isCompressed`, `isInaccessible`, `isHidden`, `isVirtual`, `isDevBloat` |
 
-### Build & Compaction Sequence
-
 ```mermaid
 flowchart LR
     A["Worker Threads collect full dir via getattrlistbulk"] --> B["Single Mutex append per directory"]
@@ -129,9 +130,11 @@ flowchart LR
     E --> F["Immutable DiskSnapshot + Remap Table"]
 ```
 
+</details>
+
 ---
 
-## Observed Benchmarks & Verification
+## Observed Benchmarks
 
 Measured on Apple Silicon (`arm64-apple-macosx27.2.0`) running a Release build of `sectr-bench` on `/Applications` (`555,251` nodes: `69,000` directories, `486,251` files, `33.92 GB` allocated / `40.63 GB` logical):
 
@@ -143,30 +146,30 @@ Measured on Apple Silicon (`arm64-apple-macosx27.2.0`) running a Release build o
 | **Cold `mmap` Snapshot Load** | **`0.983 ms`** (`1.9 MB` initial RSS) |
 | **Per-Name Search (`555,251` nodes)** | **`10.78 ms`** (`"Xcode"`) · **`16.98 ms`** (`"Swift"`) |
 | **Full Macintosh HD Scan (`8` workers)** | **`3,166,828` nodes (`469.41 GB` allocated) in `33.719 s`** (`383.9 MB` RSS, `10.21 GB` clones deduped) |
-| **Unit & Fixture Suite (`swift test`)** | **20 tests across 7 suites passed in `0.329 s`** |
+| **Unit & Fixture Suite (`swift test`)** | **20 tests across 7 suites passed in `0.246 s`** |
 
 ---
 
-## Intelligence & Cleanup Safety
+## Cleanup Safety & Permissions
 
-### Dev & Local AI Artifact Rules (`DevBloatScanner`)
+### Dev & Local AI Cleanup Rules (`DevBloatScanner`)
 
-Matches outermost directories only (expanding `DerivedData`, `iOS DeviceSupport`, HuggingFace `models--*`, and Android `.avd` per item), classifies each item into **Safe Cache**, **Project Artifact**, or **Caution**, verifies project siblings (`package.json`, `Cargo.toml`, `pyproject.toml`), skips `.Trash` and `SF_DATALESS` entries, and resolves CLI binaries explicitly:
+Matches outermost directories only (expanding `DerivedData`, `iOS DeviceSupport`, HuggingFace `models--*`, and Android `.avd` per item), verifies sibling project manifests (`package.json`, `Cargo.toml`, `pyproject.toml`), skips `.Trash` and `SF_DATALESS` entries, and enforces safety tiers:
 
 | Target | Verification / Scope | Safety Tier | Action Type |
 | :--- | :--- | :--- | :--- |
-| `node_modules`, `.venv`, `target` | Sibling `package.json` / Python manifest / `Cargo.toml` | **Project Artifact** | **Stage in Collector** (shows idle age) |
 | Xcode `DerivedData/*`, `iOS DeviceSupport/*` | Per-project / per-device subfolders | **Safe Cache** | **Stage in Collector** (batch-stageable) |
-| `.npm`, `.pnpm-store`, `.gradle/caches`, `.android/cache`, `pip`/`uv`, `ms-playwright`, CocoaPods, Cargo cache | Known cache paths | **Safe Cache** | **Stage in Collector** (batch-stageable) |
+| `.npm`, `.pnpm-store`, `.gradle/caches`, `.android/cache`, `pip`/`uv`, `ms-playwright`, CocoaPods, Cargo cache | Known package cache paths | **Safe Cache** | **Stage in Collector** (batch-stageable) |
+| `node_modules`, `.venv`, `target` | Sibling `package.json` / Python manifest / `Cargo.toml` | **Project Artifact** | **Stage in Collector** (displays idle age) |
 | Xcode `Archives` | `.../Developer/Xcode/Archives` | **Caution** | **Excluded by default** (preserves dSYMs) |
 | `CoreSimulator`, Homebrew | `.../CoreSimulator`, `.../Caches/Homebrew` | **Caution / Safe** | **CLI** (`xcrun simctl delete unavailable`, `brew cleanup --prune=all`) |
 | Docker Desktop | `.../com.docker.docker/Data` | **Caution** | **CLI** (`docker system prune -f`) |
 | Ollama, HuggingFace, DiffusionBee, LM Studio, Torch/InsightFace | Per-model & cache rules | **Caution / Safe** | **`ollama rm <model>`**, **Stage**, or **Reveal** |
 
-### Permissions & TCC Behavior
+### Privacy, TCC & Zero-Materialization Guarantees
 
-- **Direct Distribution (Hardened Runtime):** Requests **Full Disk Access** via a startup probe (`Permissions.hasFullDiskAccess()`). Without FDA, Sectr automatically skips TCC-protected locations (`Desktop`, `Documents`, `Downloads`, `Containers`, `Group Containers`, `Messages`, `Safari`, `Mail`, `Calendars`, `AddressBook`, `Reminders`, `Mobile Documents`, `Photos Library`, and `/Volumes/*`) to prevent permission dialog floods.
-- **Zero-Materialization Guarantee:** Every scanner and hashing worker sets `IOPOL_MATERIALIZE_DATALESS_FILES_OFF` so scanning or auditing cloud-backed directories never triggers background downloads.
+- **Non-Intrusive TCC Compliance:** Uses an initial Full Disk Access probe (`Permissions.hasFullDiskAccess()`). When FDA is not granted, Sectr skips TCC-protected user containers (`Desktop`, `Documents`, `Downloads`, `Containers`, `Mail`, `Messages`, `Photos Library`, `/Volumes/*`, etc.) instead of triggering system permission dialogs.
+- **Zero Cloud Downloads:** Every scanning and hashing thread enforces `IOPOL_MATERIALIZE_DATALESS_FILES_OFF` so iCloud Drive and File Provider items remain evicted and never trigger background downloads.
 
 ---
 
@@ -177,48 +180,32 @@ sectr/
 ├── Package.swift                        # SectrCore library, sectr-bench CLI, SectrCoreTests
 ├── Sources/
 │   ├── SectrCore/
-│   │   ├── Arena/
-│   │   │   ├── FileNode.swift           # 48-byte FileNode, NodeRef, NodeFlags, SizeFormatter
-│   │   │   ├── FileTreeArena.swift      # Builder, deterministic dedup, rollup, BFS compaction
-│   │   │   ├── SnapshotPersistence.swift# Binary save + read-only mmap loader
-│   │   │   ├── ArenaOverlay.swift       # Tombstones, ancestor deltas, 1-level FSEvents refresh
-│   │   │   └── ArenaSearch.swift        # Per-name ASCII fast path + Unicode fallback
-│   │   ├── Scanner/
-│   │   │   ├── StorageProvider.swift    # Unified StorageProvider protocol & cancellation
-│   │   │   ├── LocalAPFSScanner.swift   # getattrlistbulk() parallel scanner
-│   │   │   ├── VolumeTelemetry.swift    # fstatfs, diskutil apfs list -plist, tmutil, purgeable
-│   │   │   └── FSEventsWatcher.swift    # Live FSEvents stream & sinceWhen replay
-│   │   ├── Intelligence/
-│   │   │   ├── SnapshotStore.swift      # libsqlite3 WAL history & threshold/FDA diffs
-│   │   │   ├── DevBloatScanner.swift    # Action-typed dev & local AI artifact scanner
-│   │   │   └── CrossAuditEngine.swift   # >= 50 MB hash audit & iCloud eviction candidates
-│   │   ├── Cloud/
-│   │   │   ├── CloudCredentials.swift   # KeychainStore & PKCE helpers
-│   │   │   ├── GoogleDriveProvider.swift# Drive REST v3 + ASWebAuthenticationSession PKCE
-│   │   │   └── S3Provider.swift         # AWS SigV4 (CryptoKit), ListObjectsV2, hidden billing
-│   │   └── System/
-│   │       ├── Permissions.swift        # FDA probe & non-FDA TCC skip paths
-│   │       ├── FileActions.swift        # NSWorkspace.recycle, evictUbiquitousItem, Finder reveal
-│   │       └── PowerTelemetry.swift     # IOKit AC power check
-│   └── SectrCLI/main.swift              # sectr-bench CLI & --probe-clones diagnostic
+│   │   ├── Arena/                       # FileNode (48 B), FileTreeArena, mmap Persistence, Overlay, Search
+│   │   ├── Scanner/                     # LocalAPFSScanner, VolumeTelemetry, FSEventsWatcher
+│   │   ├── Intelligence/                # SnapshotStore (SQLite), DevBloatScanner, CrossAuditEngine*
+│   │   ├── Cloud/                       # Experimental Google Drive & S3 SigV4 modules*
+│   │   └── System/                      # Permissions (FDA probe), FileActions, PowerTelemetry
+│   └── SectrCLI/                        # sectr-bench & --probe-clones diagnostics
 ├── SectrApp/                            # macOS 15+ SwiftUI App + MenuBarExtra target
-│   ├── SectrApp.swift                   # Single-instance Window + MenuBarExtra
+│   ├── SectrApp.swift                   # Main Window, MenuBarExtra & --capture-views runner
 │   ├── State/                           # AppModel, MenuBarMonitor
-│   └── Views/                           # SunburstCanvas, TreemapCanvas, Sidebar, Collector, Diff, Bloat, Cloud
+│   └── Views/                           # SunburstCanvas, TreemapCanvas, Sidebar, Collector, Diff, Bloat
 ├── Sectr.xcodeproj/                     # Xcode project linking local SectrCore package
-├── Tests/SectrCoreTests/                # Swift Testing suites (7 suites, 20 tests)
-├── assets/screenshots/                  # Captured app view screenshots for documentation
-├── Casks/sectr.rb                       # Personal Homebrew Tap cask template
+├── Tests/SectrCoreTests/                # Swift Testing suite (7 suites, 20 tests)
+├── assets/screenshots/                  # Documentation screenshots
+├── Casks/sectr.rb                       # Homebrew Tap cask definition
 └── scripts/notarize.sh                  # Developer ID archive, codesign, notarytool & .dmg script
 ```
+
+<sup>* `Cloud/` and `CrossAuditEngine` remain in `SectrCore` (covered by unit tests) and are hidden in the v1.0 UI (`FeatureFlags.cloudAuditEnabled = false`).</sup>
 
 ---
 
 ## Building, Testing & Distribution
 
-**Requirements:** macOS 15+ (Sequoia or later), Xcode 16+ / Swift 6.
+**Requirements:** macOS 15+ (Sequoia or later) and Xcode 16+ / Swift 6.
 
-### Run the Test Suite
+### Run Unit & Integration Tests
 
 ```bash
 swift test
@@ -242,7 +229,7 @@ xcodebuild -project Sectr.xcodeproj \
   build
 ```
 
-### Create & Notarize Release `.dmg`
+### Build, Sign & Notarize Release `.dmg`
 
 ```bash
 DEVELOPER_ID="Developer ID Application: Your Name (TEAMID)" \
@@ -250,4 +237,4 @@ NOTARY_PROFILE="sectr-notary" \
 ./scripts/notarize.sh
 ```
 
-See [Casks/sectr.rb](file:///Users/olixstudios/Documents/workspace/Projects/sectr/Casks/sectr.rb) for the personal Homebrew tap cask definition (`auto_updates true`).
+Automated tagged releases (`v*`) are configured in [release-macos.yml](.github/workflows/release-macos.yml), and the Homebrew cask template is available in [Casks/sectr.rb](Casks/sectr.rb).
