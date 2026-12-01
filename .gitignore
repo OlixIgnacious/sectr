@@ -20,6 +20,7 @@ build/
 *.dmg
 *.dSYM
 *.dSYM.zip
+branding/appstore/export/
 
 # macOS
 .DS_Store

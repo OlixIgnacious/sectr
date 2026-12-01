@@ -9,6 +9,7 @@
 [![macOS 15+](https://img.shields.io/badge/macOS-15%2B%20(Sequoia)-000000?style=flat-square&logo=apple)](https://www.apple.com/macos/)
 [![Swift 6](https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square&logo=swift&logoColor=white)](https://swift.org)
 [![Apple Silicon](https://img.shields.io/badge/Apple%20Silicon-Native-4A5568?style=flat-square)](#)
+[![License: SNCL-1.0](https://img.shields.io/badge/License-SNCL--1.0-4A5568?style=flat-square)](LICENSE)
 
 <img src="assets/screenshots/storage-sunburst.png" alt="Sectr showing disk usage as a sunburst chart" width="900" />
 
@@ -173,3 +174,16 @@ sectr/
 ├── Casks/sectr.rb         # Homebrew install recipe
 └── scripts/notarize.sh    # Builds and signs a release on your Mac
 ```
+
+---
+
+## License
+
+Non-commercial use only. Free to copy, fork, and modify for personal or educational use, not for resale or commercial services. All copyright remains with Ashwini Sharma (Olix Studios). See [LICENSE](LICENSE).
+
+<div align="center">
+<br>
+<img src="assets/sectr-logo.png" alt="Sectr" width="48" height="48"><br>
+<sub>Sectr · Native APFS Disk Analyzer for macOS.<br>
+© 2026 Ashwini Sharma (Olix Studios)</sub>
+</div>

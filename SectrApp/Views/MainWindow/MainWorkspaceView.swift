@@ -13,7 +13,7 @@ public struct MainWorkspaceView: View {
     public var body: some View {
         VStack(spacing: 0) {
             #if !APP_STORE
-            if !model.fdaGranted {
+            if !model.isAppStoreEdition && !model.fdaGranted {
                 fdaBanner
             }
             #endif
@@ -65,51 +65,51 @@ public struct MainWorkspaceView: View {
         .navigationTitle("")
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
-                #if APP_STORE
-                Button {
-                    model.activeTab = .explorer
-                    pickFolderAndScan()
-                } label: {
-                    Label("Scan Folder or Volume", systemImage: "folder.badge.plus")
-                }
-                .help("Choose a folder or volume to scan")
-                .disabled(model.isScanning)
-
-                if !model.bookmarks.grantedLocations.isEmpty {
-                    Menu {
-                        ForEach(model.bookmarks.grantedLocations) { loc in
-                            Button {
-                                model.activeTab = .explorer
-                                model.startScan(target: .folder(loc.url))
-                            } label: {
-                                Label(loc.displayName, systemImage: "externaldrive")
-                            }
-                        }
+                if model.isAppStoreEdition {
+                    Button {
+                        model.activeTab = .explorer
+                        pickFolderAndScan()
                     } label: {
-                        Label("Saved Locations", systemImage: "bookmark")
+                        Label("Scan Folder or Volume", systemImage: "folder.badge.plus")
                     }
-                    .help("Rescan previously granted folders or volumes")
+                    .help("Choose a folder or volume to scan")
+                    .disabled(model.isScanning)
+
+                    if !model.bookmarks.grantedLocations.isEmpty {
+                        Menu {
+                            ForEach(model.bookmarks.grantedLocations) { loc in
+                                Button {
+                                    model.activeTab = .explorer
+                                    model.startScan(target: .folder(loc.url))
+                                } label: {
+                                    Label(loc.displayName, systemImage: "externaldrive")
+                                }
+                            }
+                        } label: {
+                            Label("Saved Locations", systemImage: "bookmark")
+                        }
+                        .help("Rescan previously granted folders or volumes")
+                        .disabled(model.isScanning)
+                    }
+                } else {
+                    Button {
+                        model.activeTab = .explorer
+                        model.startScan(target: .macintoshHD)
+                    } label: {
+                        Label("Scan Macintosh HD", systemImage: "internaldrive")
+                    }
+                    .help("Scan Macintosh HD")
+                    .disabled(model.isScanning)
+
+                    Button {
+                        model.activeTab = .explorer
+                        pickFolderAndScan()
+                    } label: {
+                        Label("Scan Folder", systemImage: "folder")
+                    }
+                    .help("Scan Folder…")
                     .disabled(model.isScanning)
                 }
-                #else
-                Button {
-                    model.activeTab = .explorer
-                    model.startScan(target: .macintoshHD)
-                } label: {
-                    Label("Scan Macintosh HD", systemImage: "internaldrive")
-                }
-                .help("Scan Macintosh HD")
-                .disabled(model.isScanning)
-
-                Button {
-                    model.activeTab = .explorer
-                    pickFolderAndScan()
-                } label: {
-                    Label("Scan Folder", systemImage: "folder")
-                }
-                .help("Scan Folder…")
-                .disabled(model.isScanning)
-                #endif
             }
 
             ToolbarItem(placement: .principal) {

@@ -84,53 +84,53 @@ public struct MenuBarPopoverView: View {
             Divider()
 
             VStack(spacing: 6) {
-                #if APP_STORE
-                if let saved = model.bookmarks.grantedLocations.first {
+                if model.isAppStoreEdition {
+                    if let saved = model.bookmarks.grantedLocations.first {
+                        Button {
+                            model.activeTab = .explorer
+                            onOpenMainWindow()
+                            model.startScan(target: .folder(saved.url))
+                        } label: {
+                            Label("Scan \(saved.displayName)", systemImage: "externaldrive")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.regular)
+                    }
+
                     Button {
                         model.activeTab = .explorer
                         onOpenMainWindow()
-                        model.startScan(target: .folder(saved.url))
+                        onPickFolder()
                     } label: {
-                        Label("Scan \(saved.displayName)", systemImage: "externaldrive")
+                        Label("Choose Folder or Volume…", systemImage: "folder.badge.plus")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.regular)
+                } else {
+                    Button {
+                        model.activeTab = .explorer
+                        onOpenMainWindow()
+                        model.startScan(target: .macintoshHD)
+                    } label: {
+                        Label("Scan Macintosh HD", systemImage: "internaldrive")
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.regular)
-                }
 
-                Button {
-                    model.activeTab = .explorer
-                    onOpenMainWindow()
-                    onPickFolder()
-                } label: {
-                    Label("Choose Folder or Volume…", systemImage: "folder.badge.plus")
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button {
+                        model.activeTab = .explorer
+                        onOpenMainWindow()
+                        onPickFolder()
+                    } label: {
+                        Label("Scan Folder…", systemImage: "folder.badge.gearshape")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.regular)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.regular)
-                #else
-                Button {
-                    model.activeTab = .explorer
-                    onOpenMainWindow()
-                    model.startScan(target: .macintoshHD)
-                } label: {
-                    Label("Scan Macintosh HD", systemImage: "internaldrive")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.regular)
-
-                Button {
-                    model.activeTab = .explorer
-                    onOpenMainWindow()
-                    onPickFolder()
-                } label: {
-                    Label("Scan Folder…", systemImage: "folder.badge.gearshape")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.regular)
-                #endif
 
                 Button {
                     model.activeTab = .devBloat

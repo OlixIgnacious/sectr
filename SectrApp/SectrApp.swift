@@ -83,8 +83,16 @@ private enum ScreenshotRunner {
         CommandLine.arguments.contains("--rescan")
     }
 
+    static var isAppStoreCapture: Bool {
+        CommandLine.arguments.contains("--appstore")
+    }
+
     static func run(model: AppModel, monitor: MenuBarMonitor, outputDir: String) {
         Task { @MainActor in
+            if isAppStoreCapture {
+                DistributionProfile.configure(.appStore)
+                model.fdaGranted = true
+            }
             let fm = FileManager.default
             let outURL = URL(fileURLWithPath: outputDir, isDirectory: true)
             try? fm.createDirectory(at: outURL, withIntermediateDirectories: true)

@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sectr Mac App Store Screenshots</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --paper: #f4f3ef;
+    --paper-soft: #eae8e1;
+    --ink: #121316;
+    --ink60: rgba(18,19,22,.64);
+    --ink40: rgba(18,19,22,.44);
+    --ink12: rgba(18,19,22,.12);
+    --dark-bg: #101217;
+    --accent: #d95d39;
+    --accent-dark: #ff8f5c;
+    --accent-emerald: #2cc789;
+    --accent-blue: #4ea8ff;
+    --sans: -apple-system, "SF Pro Text", system-ui, sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+    --display: "Onest", -apple-system, system-ui, sans-serif;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 1440px; height: 900px; overflow: hidden; background: #000; }
+  body { font-family: var(--display); -webkit-font-smoothing: antialiased; }
+
+  .slide { display: none; position: relative; width: 1440px; height: 900px; overflow: hidden; background: var(--paper); color: var(--ink); }
+  .slide.light {
+    background:
+      radial-gradient(1000px 680px at 12% 0%, #fcfbf8 0%, var(--paper) 62%, #e8e5dc 100%);
+  }
+  .slide.dark {
+    background:
+      radial-gradient(960px 720px at 88% 100%, #1d2230 0%, #111319 62%),
+      radial-gradient(640px 520px at 12% 10%, #1b1822 0%, transparent 70%);
+    color: var(--paper);
+  }
+  body[data-s="1"] #s1,
+  body[data-s="2"] #s2,
+  body[data-s="3"] #s3,
+  body[data-s="4"] #s4,
+  body[data-s="5"] #s5 { display: block; }
+
+  /* ---------- Left editorial copy ---------- */
+  .copy { position: absolute; left: 76px; top: 108px; width: 416px; z-index: 4; }
+  .brand-row { display: flex; align-items: center; gap: 12px; margin-bottom: 24px; }
+  .brand-row img { width: 40px; height: 40px; border-radius: 10px; box-shadow: 0 6px 18px rgba(0,0,0,.35); }
+  .eyebrow { font: 500 14px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--ink40); }
+  .dark .eyebrow { color: rgba(244,243,239,.48); }
+  .copy > .eyebrow { margin-bottom: 22px; }
+  .brand-row .eyebrow { margin-bottom: 0; }
+
+  h1 { font-weight: 600; font-size: 74px; line-height: 1.0; letter-spacing: -.042em; }
+  h1 em { font-style: normal; color: var(--accent); }
+  .dark h1 em { color: var(--accent-dark); }
+  .dark h1 em.em-green { color: var(--accent-emerald); }
+  .sub { margin-top: 28px; font-size: 24px; line-height: 1.34; letter-spacing: -.012em; color: var(--ink60); font-weight: 400; max-width: 396px; }
+  .dark .sub { color: rgba(244,243,239,.62); }
+
+  /* ---------- Desktop showcase frame ---------- */
+  .desk {
+    position: absolute; left: 520px; top: 88px; width: 960px; height: 850px;
+    border-radius: 28px 0 0 0; overflow: hidden;
+    background:
+      radial-gradient(520px 440px at 18% 18%, #f6dac1 0%, transparent 72%),
+      radial-gradient(560px 480px at 84% 12%, #cfc8f2 0%, transparent 72%),
+      radial-gradient(580px 480px at 64% 96%, #b6d8eb 0%, transparent 72%),
+      #e6dfd7;
+    box-shadow: 0 0 0 1px rgba(0,0,0,.09), 0 44px 100px -24px rgba(18,19,22,.34);
+  }
+  .dark .desk {
+    background:
+      radial-gradient(540px 460px at 14% 18%, #3c2638 0%, transparent 72%),
+      radial-gradient(580px 500px at 86% 12%, #202d54 0%, transparent 72%),
+      radial-gradient(620px 500px at 56% 96%, #183d48 0%, transparent 72%),
+      #161720;
+    box-shadow: 0 0 0 1px rgba(255,255,255,.10), 0 44px 110px -20px #000;
+  }
+
+  .menubar {
+    position: absolute; left: 0; right: 0; top: 0; height: 32px;
+    display: flex; align-items: center; justify-content: space-between; padding: 0 58px 0 20px;
+    background: rgba(255,255,255,.52); backdrop-filter: blur(20px);
+    font: 500 12px var(--sans); color: rgba(0,0,0,.78);
+    border-bottom: 1px solid rgba(0,0,0,.06);
+  }
+  .dark .menubar {
+    background: rgba(18,20,28,.62); color: rgba(255,255,255,.86);
+    border-bottom: 1px solid rgba(255,255,255,.07);
+  }
+  .menubar .l, .menubar .r { display: flex; align-items: center; gap: 16px; }
+  .menubar .tray {
+    display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px;
+    border-radius: 6px; background: rgba(0,0,0,.11); font-weight: 600; font-size: 11px;
+  }
+  .dark .menubar .tray { background: rgba(255,255,255,.16); }
+  .menubar svg { width: 13px; height: 13px; }
+
+  /* Real App Screenshot container inside .desk */
+  .shot {
+    position: absolute; left: 32px; top: 60px; width: 856px; height: auto; display: block;
+    border-radius: 13px;
+    box-shadow: 0 0 0 1px rgba(255,255,255,.12), 0 28px 75px rgba(0,0,0,.48);
+  }
+  .light .shot {
+    box-shadow: 0 0 0 1px rgba(0,0,0,.14), 0 28px 75px rgba(18,19,22,.34);
+  }
+
+  /* Floating highlight chip anchored below window / left edge */
+  .chip {
+    position: absolute; z-index: 6; display: flex; align-items: center; gap: 12px;
+    padding: 13px 22px 13px 16px; border-radius: 999px;
+    background: rgba(255,255,255,.86); backdrop-filter: blur(24px);
+    font: 500 19px var(--display); letter-spacing: -.012em; color: var(--ink);
+    box-shadow: 0 0 0 1px rgba(255,255,255,.8) inset, 0 20px 50px rgba(0,0,0,.18);
+  }
+  .dark .chip {
+    background: rgba(28,31,40,.84); color: var(--paper);
+    box-shadow: 0 0 0 1px rgba(255,255,255,.14) inset, 0 22px 54px rgba(0,0,0,.58);
+  }
+  .chip .dot { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+  .chip .ck {
+    width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
+    background: var(--ink); color: #fff;
+  }
+  .dark .chip .ck { background: var(--accent-dark); color: #121212; }
+  .chip .ck.green { background: var(--accent-emerald); color: #0b1612; }
+  .chip .ck svg { width: 14px; height: 14px; }
+  .chip small { font: 500 13px var(--mono); color: var(--ink40); margin-left: 4px; }
+  .dark .chip small { color: rgba(244,243,239,.52); }
+
+  /* Key metric pills in left margin */
+  .stats-row {
+    position: absolute; left: 76px; top: 690px; display: flex; gap: 14px; z-index: 5;
+  }
+  .stat-pill {
+    padding: 14px 20px; border-radius: 16px;
+    background: rgba(255,255,255,.65); box-shadow: 0 0 0 1px rgba(0,0,0,.07) inset;
+  }
+  .dark .stat-pill {
+    background: rgba(255,255,255,.06); box-shadow: 0 0 0 1px rgba(255,255,255,.10) inset;
+  }
+  .stat-pill b { display: block; font: 600 26px var(--mono); letter-spacing: -.03em; }
+  .stat-pill span { display: block; font: 500 12px var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--ink40); margin-top: 4px; }
+  .dark .stat-pill span { color: rgba(244,243,239,.48); }
+
+  /* Slide 5 MenuBar Popover + Privacy Cards */
+  .pop-shot {
+    position: absolute; right: 92px; top: 48px; width: 356px; border-radius: 14px;
+    box-shadow: 0 0 0 1px rgba(255,255,255,.16), 0 36px 90px rgba(0,0,0,.65);
+  }
+  .card {
+    position: absolute; left: 36px; display: flex; gap: 18px; align-items: center;
+    width: 430px; padding: 22px 24px; border-radius: 22px;
+    background: linear-gradient(rgba(255,255,255,.10), rgba(255,255,255,.04));
+    box-shadow: 0 0 0 1px rgba(255,255,255,.12) inset, 0 24px 54px rgba(0,0,0,.42);
+    backdrop-filter: blur(20px);
+  }
+  .card .ic {
+    width: 54px; height: 54px; border-radius: 15px; background: var(--paper); color: #121316;
+    display: grid; place-items: center; flex: none;
+  }
+  .card .ic svg { width: 26px; height: 26px; }
+  .card h3 { font-weight: 600; font-size: 21px; letter-spacing: -.018em; margin-bottom: 4px; }
+  .card p { font-size: 15px; line-height: 1.38; color: rgba(244,243,239,.64); }
+</style>
+</head>
+<body>
+
+<!-- ============ 1 · SPECTRUM SUNBURST ============ -->
+<section class="slide dark" id="s1">
+  <div class="copy">
+    <div class="brand-row">
+      <img src="../../assets/sectr-logo.png" alt="Sectr Icon" />
+      <div class="eyebrow">Sectr · Apple Silicon</div>
+    </div>
+    <h1>See where every <em>gigabyte</em> went.</h1>
+    <p class="sub">Native APFS storage analysis with an interactive Spectrum Sunburst and instant cold launches.</p>
+  </div>
+  <div class="stats-row">
+    <div class="stat-pill"><b>3.16M</b><span>Entries Scanned</span></div>
+    <div class="stat-pill"><b>&lt; 1 ms</b><span>mmap Launch</span></div>
+  </div>
+  <div class="desk">
+    <div class="menubar">
+      <div class="l"><b>Finder</b><span>File</span><span>Edit</span><span>View</span></div>
+      <div class="r">
+        <div class="tray">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M11 2v9h9a9 9 0 1 1-9-9zm2-1.94A10.02 10.02 0 0 1 22.94 10H13V.06z"/></svg>
+          <span>52.71 GB Free</span>
+        </div>
+        <span>Tue 1 Dec</span>
+      </div>
+    </div>
+    <img class="shot" src="raw/storage-sunburst.png" alt="Sectr Spectrum Sunburst" />
+  </div>
+  <div class="chip" style="left:600px;top:736px">
+    <div class="ck"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
+    APFS Clone &amp; Hard-Link Accurate <small>ZERO ICLOUD DOWNLOADS</small>
+  </div>
+</section>
+
+<!-- ============ 2 · NESTED SQUARIFIED TREEMAP ============ -->
+<section class="slide light" id="s2">
+  <div class="copy">
+    <div class="eyebrow">120Hz Canvas</div>
+    <h1>Zoom deep into <em>every</em> folder.</h1>
+    <p class="sub">Switch seamlessly between Spectrum Sunburst and 3-level nested squarified Treemaps.</p>
+  </div>
+  <div class="stats-row">
+    <div class="stat-pill"><b>48 B</b><span>Per Arena Node</span></div>
+    <div class="stat-pill"><b>120 Hz</b><span>Canvas UI</span></div>
+  </div>
+  <div class="desk">
+    <div class="menubar">
+      <div class="l"><b>Sectr</b><span>File</span><span>View</span><span>Window</span></div>
+      <div class="r">
+        <div class="tray">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M11 2v9h9a9 9 0 1 1-9-9zm2-1.94A10.02 10.02 0 0 1 22.94 10H13V.06z"/></svg>
+          <span>52.71 GB Free</span>
+        </div>
+        <span>Tue 1 Dec</span>
+      </div>
+    </div>
+    <img class="shot" src="raw/storage-treemap.png" alt="Sectr Squarified Treemap" />
+  </div>
+  <div class="chip" style="left:610px;top:736px">
+    <span class="dot" style="background:#d95d39"></span>
+    Live FSEvents updates &amp; Finder Trash staging
+  </div>
+</section>
+
+<!-- ============ 3 · DEV & AI BLOAT CLEANER ============ -->
+<section class="slide dark" id="s3">
+  <div class="copy">
+    <div class="eyebrow">Dev &amp; AI Bloat</div>
+    <h1>Reclaim <em class="em-green">wasted</em> build &amp; model space.</h1>
+    <p class="sub">Automatically surface stale Xcode caches, dependencies, and local AI model weights by safety tier.</p>
+  </div>
+  <div class="stats-row">
+    <div class="stat-pill"><b>Safe Cache</b><span>1-Click Stage</span></div>
+    <div class="stat-pill"><b>CLI Safe</b><span>Copy Command</span></div>
+  </div>
+  <div class="desk">
+    <div class="menubar">
+      <div class="l"><b>Sectr</b><span>File</span><span>View</span><span>Window</span></div>
+      <div class="r">
+        <div class="tray">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M11 2v9h9a9 9 0 1 1-9-9zm2-1.94A10.02 10.02 0 0 1 22.94 10H13V.06z"/></svg>
+          <span>52.71 GB Free</span>
+        </div>
+        <span>Tue 1 Dec</span>
+      </div>
+    </div>
+    <img class="shot" src="raw/dev-bloat.png" alt="Sectr Dev and AI Bloat" />
+  </div>
+  <div class="chip" style="left:600px;top:736px">
+    <div class="ck green"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
+    Xcode DerivedData · Ollama · HuggingFace · npm
+  </div>
+</section>
+
+<!-- ============ 4 · SNAPSHOT GROWTH DIFF ============ -->
+<section class="slide light" id="s4">
+  <div class="copy">
+    <div class="eyebrow">Growth Diff</div>
+    <h1>Catch silent <em>storage</em> creep early.</h1>
+    <p class="sub">Compare local SQLite snapshots across scans to pinpoint which directories grew—or shrank.</p>
+  </div>
+  <div class="stats-row">
+    <div class="stat-pill"><b>SQLite</b><span>WAL History</span></div>
+    <div class="stat-pill"><b>Zero Noise</b><span>Threshold Diff</span></div>
+  </div>
+  <div class="desk">
+    <div class="menubar">
+      <div class="l"><b>Sectr</b><span>File</span><span>View</span><span>Window</span></div>
+      <div class="r">
+        <div class="tray">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M11 2v9h9a9 9 0 1 1-9-9zm2-1.94A10.02 10.02 0 0 1 22.94 10H13V.06z"/></svg>
+          <span>52.71 GB Free</span>
+        </div>
+        <span>Tue 1 Dec</span>
+      </div>
+    </div>
+    <img class="shot" src="raw/growth-diff.png" alt="Sectr Snapshot Growth Diff" />
+  </div>
+  <div class="chip" style="left:610px;top:736px">
+    <span class="dot" style="background:#2cc789"></span>
+    Filter growth vs shrinkage · Reveal in Finder
+  </div>
+</section>
+
+<!-- ============ 5 · MENU BAR + SANDBOXED PRIVACY ============ -->
+<section class="slide dark" id="s5">
+  <div class="copy" style="top:196px">
+    <div class="eyebrow">Menu Bar + Private</div>
+    <h1>Always <em>one click</em> above.</h1>
+    <p class="sub">Live capacity meter in your menu bar. Fully sandboxed with persistent folder bookmarks and zero telemetry.</p>
+  </div>
+  <div class="desk">
+    <div class="menubar">
+      <div class="l"><b>Finder</b><span>File</span><span>Edit</span><span>View</span></div>
+      <div class="r">
+        <div class="tray">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M11 2v9h9a9 9 0 1 1-9-9zm2-1.94A10.02 10.02 0 0 1 22.94 10H13V.06z"/></svg>
+          <span>52.71 GB</span>
+        </div>
+        <span>Tue 1 Dec</span>
+      </div>
+    </div>
+    <img class="pop-shot" src="raw/menubar-popover.png" alt="Sectr Menu Bar Popover" />
+
+    <div class="card" style="top:116px">
+      <div class="ic">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+      </div>
+      <div>
+        <h3>App Sandboxed</h3>
+        <p>Only accesses folders you explicitly pick—remembered securely across launches.</p>
+      </div>
+    </div>
+
+    <div class="card" style="top:304px">
+      <div class="ic">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+      </div>
+      <div>
+        <h3>Sub-ms Menu Bar</h3>
+        <p>Direct <code style="font-family:var(--mono);font-size:13px">fstatfs</code> capacity polling with negligible CPU and battery impact.</p>
+      </div>
+    </div>
+
+    <div class="card" style="top:492px">
+      <div class="ic">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8.5a15 15 0 0 1 20 0M5 12a10 10 0 0 1 14 0M8.5 15.5a5 5 0 0 1 7 0"/><path d="M4 4l16 16"/><circle cx="12" cy="19" r=".8" fill="currentColor"/></svg>
+      </div>
+      <div>
+        <h3>100% On-Device</h3>
+        <p>No cloud uploads, no accounts, and zero background iCloud file downloads.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script>
+const p = new URLSearchParams(location.search);
+document.body.setAttribute('data-s', p.get('s') || '1');
+</script>
+</body>
+</html>

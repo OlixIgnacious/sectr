@@ -112,6 +112,14 @@ public final class AppModel {
     public var requiresFullRescanAlert: Bool = false
     public let bookmarks = SecurityScopedBookmarkManager()
 
+    public var isAppStoreEdition: Bool {
+        #if APP_STORE
+        return true
+        #else
+        return DistributionProfile.isAppStore
+        #endif
+    }
+
     private let snapshotStore: SnapshotStore?
     private var activeCancellation: ScanCancellationToken?
     private var fsWatcher: FSEventsWatcher?
