@@ -105,7 +105,7 @@ public struct TreemapCanvasView: View {
             .contextMenu {
                 if let hit = hoverState.hoveredRect, let ref = hit.ref {
                     if hit.isDirectory { Button("Zoom In") { onDrillDown(ref) } }
-                    Button("Stage in Collector") { onStage(ref) }
+                    Button("Add to Review List") { onStage(ref) }
                     Button("Reveal in Finder") {
                         FileActions.revealInFinder(path: overlay.fullDiskPath(for: ref))
                     }

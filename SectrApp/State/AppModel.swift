@@ -22,8 +22,8 @@ public enum WorkspaceTab: String, CaseIterable, Sendable {
 }
 
 public enum ChartColorMode: String, CaseIterable, Sendable {
-    case spectrum = "Spectrum"
     case tonal = "Tonal"
+    case spectrum = "Spectrum"
     case age = "Age"
     case status = "Status"
 }
@@ -33,7 +33,7 @@ public enum ChartViewMode: String, CaseIterable, Sendable {
     case treemap = "Treemap"
 }
 
-public struct CollectorItem: Identifiable, Hashable, Sendable {
+public struct ReviewItem: Identifiable, Hashable, Sendable {
     public let id: UUID
     public var ref: NodeRef
     public let name: String
@@ -70,7 +70,7 @@ public final class AppModel {
     public var selectedRef: NodeRef?
 
     public var activeTab: WorkspaceTab = .explorer
-    public var colorMode: ChartColorMode = .spectrum
+    public var colorMode: ChartColorMode = .tonal
     public var chartMode: ChartViewMode = .sunburst
     public var showLogicalSizes: Bool = false
 
@@ -98,8 +98,8 @@ public final class AppModel {
     public var searchResults: [SearchMatch] = []
     public var isSearching: Bool = false
 
-    public var collectorItems: [CollectorItem] = []
-    public var isCollectorExpanded: Bool = false
+    public var reviewItems: [ReviewItem] = []
+    public var isReviewListExpanded: Bool = false
 
     public var isScanning: Bool = false
     public var isBackgroundThrottledScan: Bool = false
@@ -171,8 +171,8 @@ public final class AppModel {
         #endif
     }
 
-    public var collectorTotalBytes: UInt64 {
-        collectorItems.reduce(0) { $0 &+ $1.allocatedSize }
+    public var reviewTotalBytes: UInt64 {
+        reviewItems.reduce(0) { $0 &+ $1.allocatedSize }
     }
 
     public func effectiveSize(of ref: NodeRef) -> UInt64 {
@@ -416,17 +416,17 @@ public final class AppModel {
         }
     }
 
-    // MARK: - Collector & Trash Actions
+    // MARK: - Review List & Trash Actions
 
-    public func stageInCollector(_ ref: NodeRef) {
+    public func addToReviewList(_ ref: NodeRef) {
         guard let overlay else { return }
         let canon = overlay.canonicalRef(for: ref)
         guard let node = overlay.node(at: canon), !node.isVirtual else { return }
         let diskPath = overlay.fullDiskPath(for: canon)
-        if collectorItems.contains(where: { $0.diskPath == diskPath }) { return }
+        if reviewItems.contains(where: { $0.diskPath == diskPath }) { return }
 
-        collectorItems.append(
-            CollectorItem(
+        reviewItems.append(
+            ReviewItem(
                 ref: canon,
                 name: overlay.name(of: canon),
                 diskPath: diskPath,
@@ -435,20 +435,20 @@ public final class AppModel {
                 isDataless: node.isDataless || node.isDatalessDir
             )
         )
-        isCollectorExpanded = true
+        isReviewListExpanded = true
     }
 
-    public func removeCollectorItem(_ id: UUID) {
-        collectorItems.removeAll { $0.id == id }
+    public func removeReviewItem(_ id: UUID) {
+        reviewItems.removeAll { $0.id == id }
     }
 
-    public func clearCollector() {
-        collectorItems.removeAll()
+    public func clearReviewList() {
+        reviewItems.removeAll()
     }
 
-    public func recycleCollectorItems() {
-        guard !collectorItems.isEmpty else { return }
-        let itemsToTrash = collectorItems
+    public func recycleReviewItems() {
+        guard !reviewItems.isEmpty else { return }
+        let itemsToTrash = reviewItems
         let paths = itemsToTrash.map(\.diskPath)
 
         Task {
@@ -469,7 +469,7 @@ public final class AppModel {
                 }
             }
 
-            collectorItems.removeAll { trashedSet.contains($0.diskPath) }
+            reviewItems.removeAll { trashedSet.contains($0.diskPath) }
             refreshDevBloat()
             lastActionMessage = result.advisoryMessage
         }
@@ -603,8 +603,8 @@ public final class AppModel {
         }
     }
 
-    public func isStagedInCollector(_ diskPath: String) -> Bool {
-        collectorItems.contains { $0.diskPath == diskPath }
+    public func isInReviewList(_ diskPath: String) -> Bool {
+        reviewItems.contains { $0.diskPath == diskPath }
     }
 
     public func stageAllSafeCaches() {
@@ -612,7 +612,7 @@ public final class AppModel {
             !$0.excludedByDefault && $0.safetyTier == .safeCache && $0.action == .trash
         }
         for item in safeItems {
-            stageInCollector(item.ref)
+            addToReviewList(item.ref)
         }
     }
 
@@ -780,11 +780,11 @@ public final class AppModel {
         if breadcrumbs.isEmpty, let z = zoomRoot {
             breadcrumbs = [z]
         }
-        for i in 0 ..< collectorItems.count {
-            if let updated = remap[collectorItems[i].ref] {
-                collectorItems[i].ref = updated
-            } else if let byPath = newOverlay.resolveRef(forDiskPath: collectorItems[i].diskPath) {
-                collectorItems[i].ref = byPath
+        for i in 0 ..< reviewItems.count {
+            if let updated = remap[reviewItems[i].ref] {
+                reviewItems[i].ref = updated
+            } else if let byPath = newOverlay.resolveRef(forDiskPath: reviewItems[i].diskPath) {
+                reviewItems[i].ref = byPath
             }
         }
     }

@@ -110,7 +110,7 @@ public struct SunburstCanvasView: View {
                         Button("Zoom In") { onDrillDown(ref) }
                     }
                     if !hovered.isVirtual {
-                        Button("Stage in Collector") { onStage(ref) }
+                        Button("Add to Review List") { onStage(ref) }
                         Button("Reveal in Finder") {
                             FileActions.revealInFinder(path: overlay.fullDiskPath(for: ref))
                         }

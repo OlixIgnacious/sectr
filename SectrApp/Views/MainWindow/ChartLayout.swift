@@ -478,7 +478,7 @@ public struct TreemapLayout: Equatable {
 // MARK: - Vivid Spectrum & Tonal Aesthetic Palettes
 
 public enum ChartPalette {
-    // Curated high-contrast jewel/sunset-to-ocean stops (DaisyDisk-inspired clarity without harsh neon)
+    // Curated high-contrast jewel/sunset-to-ocean stops, bright without harsh neon
     private static let spectrumHues: [(h: Double, s: Double, b: Double)] = [
         (0.98, 0.72, 0.90), // Coral Red
         (0.06, 0.78, 0.94), // Tangerine

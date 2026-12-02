@@ -399,7 +399,7 @@ public final class ArenaOverlay: @unchecked Sendable {
     }
 
     /// Flattens `baseSnapshot` + all overlay patches into a single compacted `DiskSnapshot`
-    /// and returns a `[NodeRef: NodeRef]` map so selection, breadcrumbs, zoom root, and Collector stay valid.
+    /// and returns a `[NodeRef: NodeRef]` map so selection, breadcrumbs, zoom root, and the review list stay valid.
     public func compact(newArenaID: UUID = UUID()) -> (snapshot: DiskSnapshot, remap: [NodeRef: NodeRef]) {
         var newNodes = ContiguousArray<FileNode>()
         newNodes.reserveCapacity(baseSnapshot.nodeCount)

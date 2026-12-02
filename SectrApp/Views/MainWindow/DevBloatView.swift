@@ -129,7 +129,7 @@ public struct DevBloatView: View {
                 Spacer()
 
                 if !safeTrashable.isEmpty {
-                    let allSafeStaged = safeTrashable.allSatisfy { model.isStagedInCollector($0.diskPath) }
+                    let allSafeStaged = safeTrashable.allSatisfy { model.isInReviewList($0.diskPath) }
                     Button {
                         model.stageAllSafeCaches()
                     } label: {
@@ -382,12 +382,12 @@ public struct DevBloatView: View {
     private func actionControl(for finding: DevBloatFinding) -> some View {
         switch finding.action {
         case .trash:
-            let staged = model.isStagedInCollector(finding.diskPath)
+            let staged = model.isInReviewList(finding.diskPath)
             Button {
                 if staged {
-                    model.isCollectorExpanded = true
+                    model.isReviewListExpanded = true
                 } else {
-                    model.stageInCollector(finding.ref)
+                    model.addToReviewList(finding.ref)
                 }
             } label: {
                 Label(staged ? "Staged" : "Stage", systemImage: staged ? "checkmark" : "tray.and.arrow.down")

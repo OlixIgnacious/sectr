@@ -117,7 +117,7 @@ public struct SidebarListView: View {
                         Button("Zoom In") { model.drillDown(to: ref) }
                     }
                     if node?.isVirtual == false {
-                        Button("Stage in Collector") { model.stageInCollector(ref) }
+                        Button("Add to Review List") { model.addToReviewList(ref) }
                         if node?.isDataless == false && node?.isDatalessDir == false {
                             let path = overlay.fullDiskPath(for: ref)
                             if path.contains("/Library/Mobile Documents") {
@@ -172,7 +172,7 @@ public struct SidebarListView: View {
                         }
                     }
                     .contextMenu {
-                        Button("Stage in Collector") { model.stageInCollector(match.ref) }
+                        Button("Add to Review List") { model.addToReviewList(match.ref) }
                         Button("Reveal in Finder") {
                             FileActions.revealInFinder(path: overlay.fullDiskPath(for: match.ref))
                         }

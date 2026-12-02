@@ -54,9 +54,9 @@ public struct MainWorkspaceView: View {
                 }
             }
 
-            if model.isCollectorExpanded || !model.collectorItems.isEmpty {
+            if model.isReviewListExpanded || !model.reviewItems.isEmpty {
                 Divider()
-                CollectorDrawerView(model: model)
+                ReviewListDrawerView(model: model)
             }
 
             Divider()
@@ -141,15 +141,15 @@ public struct MainWorkspaceView: View {
                     .frame(width: 150)
 
                 Button {
-                    model.isCollectorExpanded.toggle()
+                    model.isReviewListExpanded.toggle()
                 } label: {
-                    if model.collectorItems.isEmpty {
-                        Label("Collector", systemImage: "tray.full")
+                    if model.reviewItems.isEmpty {
+                        Label("Review List", systemImage: "tray.full")
                     } else {
-                        Label("Collector (\(model.collectorItems.count))", systemImage: "tray.full.fill")
+                        Label("Review List (\(model.reviewItems.count))", systemImage: "tray.full.fill")
                     }
                 }
-                .help("Toggle Collector drawer")
+                .help("Show or hide the Review List")
             }
         }
     }
@@ -242,7 +242,7 @@ public struct MainWorkspaceView: View {
                             onSelect: { model.selectedRef = $0 },
                             onDrillDown: { model.drillDown(to: $0) },
                             onStepUp: { model.stepUp() },
-                            onStage: { model.stageInCollector($0) }
+                            onStage: { model.addToReviewList($0) }
                         )
                     case .treemap:
                         TreemapCanvasView(
@@ -252,7 +252,7 @@ public struct MainWorkspaceView: View {
                             showLogicalSizes: model.showLogicalSizes,
                             onSelect: { model.selectedRef = $0 },
                             onDrillDown: { model.drillDown(to: $0) },
-                            onStage: { model.stageInCollector($0) }
+                            onStage: { model.addToReviewList($0) }
                         )
                     }
                 }

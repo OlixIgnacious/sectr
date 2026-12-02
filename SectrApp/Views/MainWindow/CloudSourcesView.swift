@@ -233,8 +233,8 @@ public struct CloudSourcesView: View {
                                         }
                                     }
                                     if !dup.isMirroredDriveCache {
-                                        Button("Stage Local Copy in Collector") {
-                                            model.stageInCollector(dup.localRef)
+                                        Button("Add Local Copy to Review List") {
+                                            model.addToReviewList(dup.localRef)
                                         }
                                     }
                                 }

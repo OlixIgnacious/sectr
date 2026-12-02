@@ -1,7 +1,7 @@
 import SectrCore
 import SwiftUI
 
-public struct CollectorDrawerView: View {
+public struct ReviewListDrawerView: View {
     @Bindable var model: AppModel
 
     public init(model: AppModel) {
@@ -11,26 +11,26 @@ public struct CollectorDrawerView: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("Collector (\(model.collectorItems.count))", systemImage: "tray.full.fill")
+                Label("Review List (\(model.reviewItems.count))", systemImage: "tray.full.fill")
                     .font(.headline)
                 Spacer()
-                Text(SizeFormatter.string(fromBytes: model.collectorTotalBytes))
+                Text(SizeFormatter.string(fromBytes: model.reviewTotalBytes))
                     .font(.system(size: 13, weight: .semibold).monospacedDigit())
                 Button("Clear") {
-                    model.clearCollector()
+                    model.clearReviewList()
                 }
-                .disabled(model.collectorItems.isEmpty)
+                .disabled(model.reviewItems.isEmpty)
             }
 
-            if model.collectorItems.isEmpty {
-                Text("Right-click any file or folder in the chart or sidebar and choose \"Stage in Collector\" to review before moving to Trash.")
+            if model.reviewItems.isEmpty {
+                Text("Right-click any file or folder in the chart or sidebar and choose \"Add to Review List\" to review before moving to Trash.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 6)
             } else {
                 ScrollView {
                     LazyVStack(spacing: 4) {
-                        ForEach(model.collectorItems) { item in
+                        ForEach(model.reviewItems) { item in
                             HStack(spacing: 8) {
                                 Text(item.name)
                                     .font(.system(size: 12, weight: .medium))
@@ -43,7 +43,7 @@ public struct CollectorDrawerView: View {
                                 Text(SizeFormatter.string(fromBytes: item.allocatedSize))
                                     .font(.caption.monospacedDigit())
                                 Button {
-                                    model.removeCollectorItem(item.id)
+                                    model.removeReviewItem(item.id)
                                 } label: {
                                     Image(systemName: "xmark.circle.fill")
                                         .foregroundStyle(.secondary)
@@ -74,13 +74,13 @@ public struct CollectorDrawerView: View {
                 Spacer()
 
                 Button(role: .destructive) {
-                    model.recycleCollectorItems()
+                    model.recycleReviewItems()
                 } label: {
                     Label("Move to Trash", systemImage: "trash")
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(.red)
-                .disabled(model.collectorItems.isEmpty)
+                .disabled(model.reviewItems.isEmpty)
             }
         }
         .padding(12)

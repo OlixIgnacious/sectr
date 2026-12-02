@@ -15,7 +15,7 @@
 		AA0000010000000000000006 /* SunburstCanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000006 /* SunburstCanvasView.swift */; };
 		AA0000010000000000000007 /* TreemapCanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000007 /* TreemapCanvasView.swift */; };
 		AA0000010000000000000008 /* SidebarListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000008 /* SidebarListView.swift */; };
-		AA0000010000000000000009 /* CollectorDrawerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000009 /* CollectorDrawerView.swift */; };
+		AA0000010000000000000009 /* ReviewListDrawerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000009 /* ReviewListDrawerView.swift */; };
 		AA000001000000000000000A /* MainWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000000A /* MainWorkspaceView.swift */; };
 		AA000001000000000000000B /* SectrCore in Frameworks */ = {isa = PBXBuildFile; productRef = DD0000010000000000000001 /* SectrCore */; };
 		AA000001000000000000000C /* SnapshotDiffView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000000D /* SnapshotDiffView.swift */; };
@@ -31,7 +31,7 @@
 		AA0000020000000000000006 /* SunburstCanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000006 /* SunburstCanvasView.swift */; };
 		AA0000020000000000000007 /* TreemapCanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000007 /* TreemapCanvasView.swift */; };
 		AA0000020000000000000008 /* SidebarListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000008 /* SidebarListView.swift */; };
-		AA0000020000000000000009 /* CollectorDrawerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000009 /* CollectorDrawerView.swift */; };
+		AA0000020000000000000009 /* ReviewListDrawerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000009 /* ReviewListDrawerView.swift */; };
 		AA000002000000000000000A /* MainWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000000A /* MainWorkspaceView.swift */; };
 		AA000002000000000000000B /* SectrCore in Frameworks */ = {isa = PBXBuildFile; productRef = DD0000010000000000000002 /* SectrCore */; };
 		AA000002000000000000000C /* SnapshotDiffView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000000D /* SnapshotDiffView.swift */; };
@@ -51,7 +51,7 @@
 		BB0000010000000000000006 /* SunburstCanvasView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SunburstCanvasView.swift; sourceTree = "<group>"; };
 		BB0000010000000000000007 /* TreemapCanvasView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TreemapCanvasView.swift; sourceTree = "<group>"; };
 		BB0000010000000000000008 /* SidebarListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarListView.swift; sourceTree = "<group>"; };
-		BB0000010000000000000009 /* CollectorDrawerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CollectorDrawerView.swift; sourceTree = "<group>"; };
+		BB0000010000000000000009 /* ReviewListDrawerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewListDrawerView.swift; sourceTree = "<group>"; };
 		BB000001000000000000000A /* MainWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainWorkspaceView.swift; sourceTree = "<group>"; };
 		BB000001000000000000000B /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		BB000001000000000000000C /* Sectr.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Sectr.entitlements; sourceTree = "<group>"; };
@@ -149,7 +149,7 @@
 				BB0000010000000000000006 /* SunburstCanvasView.swift */,
 				BB0000010000000000000007 /* TreemapCanvasView.swift */,
 				BB0000010000000000000008 /* SidebarListView.swift */,
-				BB0000010000000000000009 /* CollectorDrawerView.swift */,
+				BB0000010000000000000009 /* ReviewListDrawerView.swift */,
 				BB000001000000000000000A /* MainWorkspaceView.swift */,
 				BB000001000000000000000D /* SnapshotDiffView.swift */,
 				BB000001000000000000000E /* DevBloatView.swift */,
@@ -273,7 +273,7 @@
 				AA0000010000000000000006 /* SunburstCanvasView.swift in Sources */,
 				AA0000010000000000000007 /* TreemapCanvasView.swift in Sources */,
 				AA0000010000000000000008 /* SidebarListView.swift in Sources */,
-				AA0000010000000000000009 /* CollectorDrawerView.swift in Sources */,
+				AA0000010000000000000009 /* ReviewListDrawerView.swift in Sources */,
 				AA000001000000000000000A /* MainWorkspaceView.swift in Sources */,
 				AA000001000000000000000C /* SnapshotDiffView.swift in Sources */,
 				AA000001000000000000000D /* DevBloatView.swift in Sources */,
@@ -294,7 +294,7 @@
 				AA0000020000000000000006 /* SunburstCanvasView.swift in Sources */,
 				AA0000020000000000000007 /* TreemapCanvasView.swift in Sources */,
 				AA0000020000000000000008 /* SidebarListView.swift in Sources */,
-				AA0000020000000000000009 /* CollectorDrawerView.swift in Sources */,
+				AA0000020000000000000009 /* ReviewListDrawerView.swift in Sources */,
 				AA000002000000000000000A /* MainWorkspaceView.swift in Sources */,
 				AA000002000000000000000C /* SnapshotDiffView.swift in Sources */,
 				AA000002000000000000000D /* DevBloatView.swift in Sources */,

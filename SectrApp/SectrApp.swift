@@ -139,7 +139,7 @@ private enum ScreenshotRunner {
             // 1. Storage - Sunburst
             model.activeTab = .explorer
             model.chartMode = .sunburst
-            model.colorMode = .spectrum
+            model.colorMode = .tonal
             try? await Task.sleep(for: .milliseconds(1400))
             saveWindowSnapshot(window, to: outURL.appendingPathComponent("storage-sunburst.png"))
 
