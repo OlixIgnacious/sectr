@@ -11,11 +11,15 @@
 [![Apple Silicon](https://img.shields.io/badge/Apple%20Silicon-Native-4A5568?style=flat-square)](#)
 [![License: SNCL-1.0](https://img.shields.io/badge/License-SNCL--1.0-4A5568?style=flat-square)](LICENSE)
 
+**[sectr.one](https://sectr.one)** &nbsp;·&nbsp; [Download](https://github.com/OlixIgnacious/sectr/releases/latest) &nbsp;·&nbsp; [What's New](https://sectr.one/changelog/) &nbsp;·&nbsp; [Support](https://sectr.one/support/) &nbsp;·&nbsp; [Privacy](https://sectr.one/privacy/)
+
 <img src="assets/screenshots/storage-sunburst.png" alt="Sectr showing disk usage as a sunburst chart" width="900" />
 
 </div>
 
 Sectr is a fast, native Mac app that scans your disk and shows where your space went, as an interactive chart you can click into. It also lives in your menu bar, tracks how your disk grows over time, and finds leftover developer and AI files that are safe to remove.
+
+Free for personal use. No accounts, no subscriptions, and nothing leaves your Mac. Learn more at **[sectr.one](https://sectr.one)**.
 
 ---
 
@@ -62,13 +66,17 @@ Sectr is a fast, native Mac app that scans your disk and shows where your space 
 
 ## Install
 
+Requires macOS 15 Sequoia or later on an Apple Silicon Mac (M1 or newer).
+
 **With Homebrew:**
 
 ```bash
 brew install --cask OlixIgnacious/tap/sectr
 ```
 
-**Or download it:** get the latest `.dmg` from [GitHub Releases](https://github.com/OlixIgnacious/sectr/releases), open it, and drag Sectr to your Applications folder.
+**Or download it:** get the latest `.dmg` from [sectr.one](https://sectr.one/#download) or [GitHub Releases](https://github.com/OlixIgnacious/sectr/releases), open it, and drag Sectr to your Applications folder.
+
+Need help? Visit [sectr.one/support](https://sectr.one/support/).
 
 ### Give Sectr Full Disk Access
 
