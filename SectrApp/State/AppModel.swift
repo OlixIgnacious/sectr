@@ -143,18 +143,19 @@ public final class AppModel {
     private var pendingRecursiveDirs = Set<String>()
     private var isFSEventUpdateQueued = false
     private var isBackgroundSummaryScanRunning: Bool = false
+    /// Only the newest scan-list load and diff may publish (they finish off the main actor).
+    private var storedScansGeneration: UInt64 = 0
+    private var diffGeneration: UInt64 = 0
 
-    nonisolated public static var snapshotStorageDirectory: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        return base.appendingPathComponent("Sectr/LastSnapshot", isDirectory: true)
+    /// Where 1.0 kept the binary snapshot. Deleted on launch: SQLite is the only persistence now.
+    nonisolated static var legacySnapshotDirectory: URL {
+        SnapshotStore.defaultDatabaseURL.deletingLastPathComponent().appendingPathComponent("LastSnapshot", isDirectory: true)
     }
 
-    /// Folders Sectr itself writes to. FSEvents from these are ignored (otherwise every snapshot
-    /// save triggers a refresh, an idle compaction and another save) and they can't be trashed.
+    /// Folders Sectr itself writes to. FSEvents from these are ignored (otherwise every database
+    /// write would trigger a refresh of the tree) and they can't be trashed.
     nonisolated public static var ownDataExclusionPaths: [String] {
         var urls: [URL] = [
-            snapshotStorageDirectory.deletingLastPathComponent(),
             SnapshotStore.defaultDatabaseURL.deletingLastPathComponent(),
             FileManager.default.temporaryDirectory
         ]
@@ -185,7 +186,7 @@ public final class AppModel {
             self.googleDriveTokens = KeychainStore.load(GoogleDriveTokens.self, account: GoogleDriveProvider.keychainAccount)
             self.driveForDesktopDetected = !GoogleDriveProvider.detectDriveForDesktopDirectories().isEmpty
         }
-        loadPersistedSnapshotIfPresent()
+        loadSummaryAtLaunch()
         refreshStoredScansAndDiff()
 
         #if !APP_STORE
@@ -218,13 +219,25 @@ public final class AppModel {
 
     // MARK: - Persistence & Scanning
 
-    private func loadPersistedSnapshotIfPresent() {
-        let dir = Self.snapshotStorageDirectory
-        guard FileManager.default.fileExists(atPath: dir.appendingPathComponent("manifest.json").path) else {
-            return
-        }
-        if let mapped = try? SnapshotPersistence.loadMapped(from: dir) {
-            installSnapshot(mapped, startWatcher: true)
+    /// `true` while the tree on screen is the folder summary of the last scan (read-only).
+    public var isShowingSummary: Bool { tree?.metadata.isSummary ?? false }
+
+    /// Shows the newest stored scan as a read-only folder summary until the next scan, and
+    /// deletes the binary snapshot 1.0 kept on disk.
+    private func loadSummaryAtLaunch() {
+        let store = snapshotStore
+        Task {
+            let summary = await Task.detached(priority: .userInitiated) { () -> DiskSnapshot? in
+                try? FileManager.default.removeItem(at: Self.legacySnapshotDirectory)
+                guard let store,
+                      let record = try? store.listScans(limit: 1).first,
+                      let rows = try? store.dirSummaries(scanID: record.id) else { return nil }
+                return SummaryTree.snapshot(for: record, rows: rows)
+            }.value
+            // A scan started meanwhile wins.
+            guard let summary, tree == nil, !isScanning else { return }
+            SectrLog.scan.info("Showing the stored summary of \(summary.metadata.rootDisplayPath, privacy: .public) from \(summary.metadata.timestamp, privacy: .public): \(summary.nodeCount, privacy: .public) folders")
+            installSnapshot(summary, startWatcher: false)
         }
     }
 
@@ -319,15 +332,13 @@ public final class AppModel {
                 isBackgroundThrottledScan = false
                 activeCancellation = nil
 
-                // Persist binary arena + SQLite summary asynchronously (only clean full scans).
-                let store = self.snapshotStore
-                Task.detached(priority: .utility) { [weak self] in
-                    try? SnapshotPersistence.save(snapshot, to: Self.snapshotStorageDirectory)
-                    if let store {
-                        _ = try? store.record(snapshot: snapshot, scanKind: .full)
-                        await MainActor.run { [weak self] in
-                            self?.refreshStoredScansAndDiff()
-                        }
+                // Record the folder summary in SQLite (the only persistence) off the main actor.
+                if let store = self.snapshotStore {
+                    Task {
+                        let saved = await Task.detached(priority: .utility) {
+                            (try? store.record(snapshot: snapshot, scanKind: .full)) != nil
+                        }.value
+                        if saved { refreshStoredScansAndDiff() }
                     }
                 }
 
@@ -450,7 +461,7 @@ public final class AppModel {
     }
 
     private func installSnapshot(_ snapshot: DiskSnapshot, startWatcher: Bool) {
-        if snapshot.metadata.scanRootPath.hasPrefix("/") {
+        if snapshot.metadata.scanRootPath.hasPrefix("/") && !snapshot.metadata.isSummary {
             self.lastLocalSnapshot = snapshot
         }
         fsWatcher?.stop()
@@ -553,6 +564,10 @@ public final class AppModel {
         guard let node = tree.node(at: canon), !node.isVirtual else { return }
         let diskPath = tree.fullDiskPath(for: canon)
         if reviewItems.contains(where: { $0.diskPath == diskPath }) { return }
+        if tree.metadata.isSummary {
+            lastActionMessage = "This is the summary of your last scan. Rescan to add items to the Review List."
+            return
+        }
         if let reason = DeletionGuard.protectionReason(forPath: diskPath, ownDataDirectories: Self.ownDataExclusionPaths) {
             SectrLog.trash.notice("Blocked from Review List: \(diskPath, privacy: .public) (\(reason, privacy: .public))")
             lastActionMessage = "\(tree.name(of: canon)) can't be removed: it's \(reason)."
@@ -877,26 +892,44 @@ public final class AppModel {
             .reduce(0) { $0 &+ $1.allocatedSize }
     }
 
+    /// Reloads the scan list and the latest Growth Diff. SQLite work runs off the main actor.
     public func refreshStoredScansAndDiff() {
         guard let store = snapshotStore else { return }
-        storedScans = (try? store.listScans(limit: 50)) ?? []
-        if storedScans.count >= 2 {
-            let newest = storedScans[0]
-            if let prior = storedScans.dropFirst().first(where: { $0.rootPath == newest.rootPath }) {
+        storedScansGeneration &+= 1
+        let generation = storedScansGeneration
+        Task {
+            let scans = await Task.detached(priority: .utility) {
+                (try? store.listScans(limit: 50)) ?? []
+            }.value
+            guard generation == storedScansGeneration else { return }
+            storedScans = scans
+            if let newest = scans.first,
+               let prior = scans.dropFirst().first(where: { $0.rootPath == newest.rootPath }) {
                 computeDiff(baselineID: prior.id, currentID: newest.id)
-                return
+            } else {
+                latestGrowthHeadline = nil
             }
         }
-        latestGrowthHeadline = nil
     }
 
     public func computeDiff(baselineID: Int64, currentID: Int64) {
         guard let store = snapshotStore,
               let baseline = storedScans.first(where: { $0.id == baselineID }),
-              let current = storedScans.first(where: { $0.id == currentID }),
-              let report = try? store.diff(baseline: baseline, current: current) else {
+              let current = storedScans.first(where: { $0.id == currentID }) else {
             return
         }
+        diffGeneration &+= 1
+        let generation = diffGeneration
+        Task {
+            let report = await Task.detached(priority: .userInitiated) {
+                try? store.diff(baseline: baseline, current: current)
+            }.value
+            guard let report, generation == diffGeneration else { return }
+            applyDiffReport(report)
+        }
+    }
+
+    private func applyDiffReport(_ report: SnapshotDiffReport) {
         diffReport = report
         if let topGrower = report.entries.first(where: { $0.isGrowth }) {
             latestGrowthHeadline = "\(topGrower.relativePath): \(topGrower.formattedDelta)"
@@ -906,7 +939,7 @@ public final class AppModel {
     }
 
     public func refreshDevBloat() {
-        guard let tree else {
+        guard let tree, !tree.metadata.isSummary else {
             devBloatFindings = []
             ollamaModels = []
             return

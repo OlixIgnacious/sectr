@@ -111,6 +111,7 @@ public struct SunburstCanvasView: View {
                     }
                     if !hovered.isVirtual {
                         Button("Add to Review List") { onStage(ref) }
+                            .disabled(tree.metadata.isSummary)
                         Button("Reveal in Finder") {
                             FileActions.revealInFinder(path: tree.fullDiskPath(for: ref))
                         }

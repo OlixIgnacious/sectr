@@ -105,9 +105,13 @@ public struct TreemapCanvasView: View {
             .contextMenu {
                 if let hit = hoverState.hoveredRect, let ref = hit.ref {
                     if hit.isDirectory { Button("Zoom In") { onDrillDown(ref) } }
-                    Button("Add to Review List") { onStage(ref) }
-                    Button("Reveal in Finder") {
-                        FileActions.revealInFinder(path: tree.fullDiskPath(for: ref))
+                    // Virtual slices (system space, summary remainders) aren't on disk.
+                    if tree.node(at: ref)?.isVirtual == false {
+                        Button("Add to Review List") { onStage(ref) }
+                            .disabled(tree.metadata.isSummary)
+                        Button("Reveal in Finder") {
+                            FileActions.revealInFinder(path: tree.fullDiskPath(for: ref))
+                        }
                     }
                 }
             }

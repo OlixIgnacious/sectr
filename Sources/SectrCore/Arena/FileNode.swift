@@ -20,7 +20,7 @@ public struct NodeFlags: OptionSet, Sendable, Hashable, Codable {
     public static let isDevBloat       = NodeFlags(rawValue: 1 << 9)
 }
 
-/// Memory-packed 48-byte node stored contiguously in `FileTreeArena` and `mmap`-able snapshots.
+/// Memory-packed 48-byte node stored contiguously in a `DiskSnapshot`.
 /// Fields are ordered largest-first so natural alignment adds zero padding.
 public struct FileNode: Sendable, Equatable {
     public var allocatedSize: UInt64

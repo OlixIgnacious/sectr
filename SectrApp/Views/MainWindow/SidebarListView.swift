@@ -118,7 +118,8 @@ public struct SidebarListView: View {
                     }
                     if node?.isVirtual == false {
                         Button("Add to Review List") { model.addToReviewList(ref) }
-                        if node?.isDataless == false && node?.isDatalessDir == false {
+                            .disabled(model.isShowingSummary)
+                        if !model.isShowingSummary && node?.isDataless == false && node?.isDatalessDir == false {
                             let path = tree.fullDiskPath(for: ref)
                             if path.contains("/Library/Mobile Documents") {
                                 Button("Evict Local Copy (Free SSD Space)") {
@@ -173,6 +174,7 @@ public struct SidebarListView: View {
                     }
                     .contextMenu {
                         Button("Add to Review List") { model.addToReviewList(match.ref) }
+                            .disabled(model.isShowingSummary)
                         Button("Reveal in Finder") {
                             FileActions.revealInFinder(path: tree.fullDiskPath(for: match.ref))
                         }

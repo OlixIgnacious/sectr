@@ -1,8 +1,9 @@
 import Foundation
+import SQLite3
 import Testing
 @testable import SectrCore
 
-@Suite("SnapshotStore Bidirectional Threshold & FDA Diff Tests")
+@Suite("SnapshotStore: diffs, summaries, retention and migration")
 struct SnapshotDiffTests {
     private func makeTree(
         directories: [(pathSegments: [String], fileSize: UInt64)],
@@ -145,5 +146,83 @@ struct SnapshotDiffTests {
 
         let report = try store.diff(baseline: r1, current: r2)
         #expect(report.fdaMismatchWarning != nil)
+    }
+
+    @Test("The stored folder summary rebuilds a read-only tree that adds up")
+    func summaryTreeRoundTrip() throws {
+        let dbURL = FileManager.default.temporaryDirectory.appendingPathComponent("sectr-sum-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: dbURL) }
+        let store = try SnapshotStore(databaseURL: dbURL)
+        let snap = makeTree(directories: [
+            (["Users", "dev", "work", "app", "grew"], 10_000_000),
+            (["Users", "dev", "work", "app", "shrank"], 80_000_000),
+            (["Users", "dev"], 5_000_000)
+        ], fdaGranted: true)
+        let recorded = try store.record(snapshot: snap, scanKind: .full)
+
+        let record = try #require(try store.listScans(limit: 1).first)
+        #expect(record.id == recorded.id)
+        #expect(record.scanRootPath == "/System/Volumes/Data")
+        #expect(record.isFullDataVolume)
+
+        let summary = SummaryTree.snapshot(for: record, rows: try store.dirSummaries(scanID: record.id))
+        expectWellFormed(summary)
+        let tree = FileTree(snapshot: summary)
+        #expect(summary.metadata.isSummary)
+        #expect(tree.name(of: tree.rootRef) == "Macintosh HD")
+        #expect(tree.allocatedSize(of: tree.rootRef) == 95_000_000)
+        let shrank = try #require(tree.resolveRef(forDiskPath: "/Users/dev/work/app/shrank"))
+        #expect(tree.allocatedSize(of: shrank) == 80_000_000)
+        // `grew` (depth 5, under 50 MB) wasn't stored: it's part of app's remainder entry.
+        #expect(tree.resolveRef(forDiskPath: "/Users/dev/work/app/grew") == nil)
+        let app = try #require(tree.resolveRef(forDiskPath: "/System/Volumes/Data/Users/dev/work/app"))
+        let appKids = tree.children(of: app)
+        #expect(appKids.map { tree.name(of: $0) } == ["shrank", SummaryTree.remainderName])
+        #expect(tree.node(at: appKids[1])?.isVirtual == true)
+        #expect(tree.allocatedSize(of: appKids[1]) == 10_000_000)
+    }
+
+    @Test("Only the newest scans per root are kept, with their folder rows")
+    func retentionKeepsNewestScans() throws {
+        let dbURL = FileManager.default.temporaryDirectory.appendingPathComponent("sectr-ret-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: dbURL) }
+        let store = try SnapshotStore(databaseURL: dbURL)
+        var ids: [Int64] = []
+        for i in 0 ..< 5 {
+            let snap = makeTree(directories: [(["Users", "a"], UInt64(100_000_000 + i))], fdaGranted: true)
+            ids.append(try store.record(snapshot: snap, scanKind: .full, keepPerRoot: 3).id)
+        }
+        let kept = try store.listScans(limit: 50)
+        #expect(kept.map(\.id) == Array(ids.suffix(3).reversed()))
+        #expect(try store.dirSummaries(scanID: ids[0]).isEmpty)
+        #expect(!(try store.dirSummaries(scanID: ids[4]).isEmpty))
+    }
+
+    @Test("Databases from 1.0 gain the new columns and old whole-disk rows still load")
+    func migratesBuild3Database() throws {
+        let dbURL = FileManager.default.temporaryDirectory.appendingPathComponent("sectr-mig-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: dbURL) }
+        var db: OpaquePointer?
+        #expect(sqlite3_open(dbURL.path, &db) == SQLITE_OK)
+        let oldSchema = """
+        CREATE TABLE scans (id INTEGER PRIMARY KEY AUTOINCREMENT, scan_uuid TEXT NOT NULL UNIQUE, root_path TEXT NOT NULL,
+            timestamp REAL NOT NULL, total_allocated INTEGER NOT NULL, pruning_threshold_bytes INTEGER NOT NULL,
+            fda_granted INTEGER NOT NULL, inaccessible_count INTEGER NOT NULL, scan_kind TEXT NOT NULL);
+        INSERT INTO scans VALUES (1, 'u1', '/', 1000, 42, 50000000, 1, 0, 'full');
+        INSERT INTO scans VALUES (2, 'u2', '/Users/me', 2000, 7, 50000000, 1, 0, 'full');
+        """
+        #expect(sqlite3_exec(db, oldSchema, nil, nil, nil) == SQLITE_OK)
+        sqlite3_close(db)
+
+        let store = try SnapshotStore(databaseURL: dbURL)
+        let scans = try store.listScans(limit: 10)
+        #expect(scans.count == 2)
+        let folder = try #require(scans.first { $0.id == 2 })
+        #expect(folder.scanRootPath == "/Users/me")
+        #expect(!folder.isFullDataVolume)
+        let disk = try #require(scans.first { $0.id == 1 })
+        #expect(disk.scanRootPath == "/System/Volumes/Data")
+        #expect(disk.stripDisplayPrefix == "/System/Volumes/Data")
+        #expect(disk.isFullDataVolume)
     }
 }

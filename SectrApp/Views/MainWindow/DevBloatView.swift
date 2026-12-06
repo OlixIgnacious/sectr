@@ -31,6 +31,15 @@ public struct DevBloatView: View {
                     systemImage: "wrench.and.screwdriver",
                     description: Text("Scan Macintosh HD or a project folder to inspect reclaimable Dev & AI caches.")
                 )
+            } else if model.isShowingSummary {
+                ContentUnavailableView {
+                    Label("Rescan to Find Dev & AI Bloat", systemImage: "clock.arrow.circlepath")
+                } description: {
+                    Text("Sectr keeps only a folder summary between launches. Dev & AI caches are found during a scan.")
+                } actions: {
+                    Button(model.rescanTitle) { model.rescan() }
+                        .disabled(model.isScanning)
+                }
             } else {
                 heroSummaryHeader
                 Divider()
