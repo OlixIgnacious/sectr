@@ -215,7 +215,7 @@ public struct MainWorkspaceView: View {
                 .buttonStyle(.bordered)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if let overlay = model.overlay, let zoomRoot = model.zoomRoot {
+        } else if let tree = model.tree, let zoomRoot = model.zoomRoot {
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
                     Picker("View", selection: $model.chartMode) {
@@ -263,7 +263,7 @@ public struct MainWorkspaceView: View {
                     switch model.chartMode {
                     case .sunburst:
                         SunburstCanvasView(
-                            overlay: overlay,
+                            tree: tree,
                             zoomRoot: zoomRoot,
                             colorMode: model.colorMode,
                             showLogicalSizes: model.showLogicalSizes,
@@ -274,7 +274,7 @@ public struct MainWorkspaceView: View {
                         )
                     case .treemap:
                         TreemapCanvasView(
-                            overlay: overlay,
+                            tree: tree,
                             zoomRoot: zoomRoot,
                             colorMode: model.colorMode,
                             showLogicalSizes: model.showLogicalSizes,
@@ -396,10 +396,10 @@ public struct MainWorkspaceView: View {
 
     private var statusFooter: some View {
         HStack(spacing: 14) {
-            if let meta = model.overlay?.baseSnapshot.metadata {
+            if let meta = model.tree?.metadata {
                 Text("Scanned in \(String(format: "%.2fs", meta.scanDurationSeconds))")
                 Text("•")
-                Text("\(model.overlay?.baseSnapshot.nodeCount.formatted() ?? "0") entries")
+                Text("\(model.tree?.nodeCount.formatted() ?? "0") entries")
 
                 if meta.inaccessibleCount > 0 {
                     Text("•")

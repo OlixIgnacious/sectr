@@ -5,7 +5,6 @@ import SwiftUI
 public struct ChartLayoutKey: Equatable, Sendable {
     public let arenaID: UUID
     public let zoomRoot: NodeRef
-    public let overlayVersion: UInt64
     public let colorMode: ChartColorMode
     public let showLogicalSizes: Bool
 }
@@ -41,21 +40,20 @@ public struct SunburstLayout: Equatable {
     }
 
     public static func build(
-        overlay: ArenaOverlay,
+        tree: FileTree,
         zoomRoot: NodeRef,
         colorMode: ChartColorMode,
         showLogicalSizes: Bool
     ) -> SunburstLayout {
         let key = ChartLayoutKey(
-            arenaID: overlay.baseSnapshot.arenaID,
+            arenaID: tree.arenaID,
             zoomRoot: zoomRoot,
-            overlayVersion: overlay.overlayVersion,
             colorMode: colorMode,
             showLogicalSizes: showLogicalSizes
         )
 
         func sizeOf(_ ref: NodeRef) -> UInt64 {
-            showLogicalSizes ? overlay.effectiveLogicalSize(of: ref) : overlay.effectiveAllocatedSize(of: ref)
+            showLogicalSizes ? tree.logicalSize(of: ref) : tree.allocatedSize(of: ref)
         }
 
         let rootTotal = sizeOf(zoomRoot)
@@ -86,7 +84,7 @@ public struct SunburstLayout: Equatable {
             let span = item.endAngle - item.startAngle
             guard span >= minAngleRadians else { continue }
 
-            let children = overlay.children(of: item.ref, sortedByEffectiveSize: true)
+            let children = tree.children(of: item.ref)
             guard !children.isEmpty else { continue }
 
             // Sum active child sizes for exact angular normalization at this level.
@@ -116,8 +114,8 @@ public struct SunburstLayout: Equatable {
                     continue
                 }
 
-                let node = overlay.node(at: entry.ref)
-                let name = overlay.name(of: entry.ref)
+                let node = tree.node(at: entry.ref)
+                let name = tree.name(of: entry.ref)
                 let isDir = node?.isDirectory ?? false
                 let isVirt = node?.isVirtual ?? false
                 let isDataless = (node?.isDataless ?? false) || (node?.isDatalessDir ?? false)
@@ -270,22 +268,21 @@ public struct TreemapLayout: Equatable {
     public let rects: [TreemapRect]
 
     public static func build(
-        overlay: ArenaOverlay,
+        tree: FileTree,
         zoomRoot: NodeRef,
         canvasSize: CGSize,
         colorMode: ChartColorMode,
         showLogicalSizes: Bool
     ) -> TreemapLayout {
         let key = ChartLayoutKey(
-            arenaID: overlay.baseSnapshot.arenaID,
+            arenaID: tree.arenaID,
             zoomRoot: zoomRoot,
-            overlayVersion: overlay.overlayVersion,
             colorMode: colorMode,
             showLogicalSizes: showLogicalSizes
         )
 
         func sizeOf(_ ref: NodeRef) -> UInt64 {
-            showLogicalSizes ? overlay.effectiveLogicalSize(of: ref) : overlay.effectiveAllocatedSize(of: ref)
+            showLogicalSizes ? tree.logicalSize(of: ref) : tree.allocatedSize(of: ref)
         }
 
         let bounds = CGRect(origin: .zero, size: canvasSize).insetBy(dx: 6, dy: 6)
@@ -303,13 +300,13 @@ public struct TreemapLayout: Equatable {
             depth: Int,
             hueBase: Double
         ) {
-            let children = overlay.children(of: parentRef, sortedByEffectiveSize: true)
+            let children = tree.children(of: parentRef)
             var items: [(ref: NodeRef?, name: String, size: UInt64, node: FileNode?, isOther: Bool)] = []
             var total: UInt64 = 0
             for child in children {
                 let sz = sizeOf(child)
                 if sz > 0 {
-                    items.append((child, overlay.name(of: child), sz, overlay.node(at: child), false))
+                    items.append((child, tree.name(of: child), sz, tree.node(at: child), false))
                     total &+= sz
                 }
             }
@@ -363,7 +360,7 @@ public struct TreemapLayout: Equatable {
                     tileRect.width >= 48 &&
                     tileRect.height >= 38 &&
                     item.ref != nil &&
-                    !overlay.children(of: item.ref!, sortedByEffectiveSize: false).isEmpty
+                    !tree.children(of: item.ref!).isEmpty
 
                 let idStr = item.ref.map { "\(depth)-\($0.arenaID)-\($0.index)" } ?? "other-\(depth)-\(parentRef.index)-\(idx)"
 

@@ -79,7 +79,7 @@ public struct SnapshotDiffReport: Sendable, Equatable {
 }
 
 /// Lightweight WAL-mode `libsqlite3` snapshot history & threshold-aware diff engine.
-/// Only clean full scans or compacted FSEvents-replayed scans should be recorded here—never uncompacted overlays.
+/// Only full scans are recorded here, never trees updated by live refreshes.
 public final class SnapshotStore: @unchecked Sendable {
     public static let defaultPruningThresholdBytes: UInt64 = 50_000_000 // 50 MB (decimal)
 

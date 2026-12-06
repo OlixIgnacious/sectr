@@ -25,7 +25,7 @@ public struct DevBloatView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            if model.overlay == nil {
+            if model.tree == nil {
                 ContentUnavailableView(
                     "No Scan Loaded",
                     systemImage: "wrench.and.screwdriver",

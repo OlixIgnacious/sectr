@@ -9,7 +9,7 @@ private final class SunburstHoverState {
 }
 
 public struct SunburstCanvasView: View {
-    public let overlay: ArenaOverlay
+    public let tree: FileTree
     public let zoomRoot: NodeRef
     public let colorMode: ChartColorMode
     public let showLogicalSizes: Bool
@@ -21,7 +21,7 @@ public struct SunburstCanvasView: View {
     @State private var hoverState = SunburstHoverState()
 
     public init(
-        overlay: ArenaOverlay,
+        tree: FileTree,
         zoomRoot: NodeRef,
         colorMode: ChartColorMode,
         showLogicalSizes: Bool,
@@ -30,7 +30,7 @@ public struct SunburstCanvasView: View {
         onStepUp: @escaping () -> Void,
         onStage: @escaping (NodeRef) -> Void
     ) {
-        self.overlay = overlay
+        self.tree = tree
         self.zoomRoot = zoomRoot
         self.colorMode = colorMode
         self.showLogicalSizes = showLogicalSizes
@@ -42,12 +42,12 @@ public struct SunburstCanvasView: View {
 
     public var body: some View {
         let layout = SunburstLayout.build(
-            overlay: overlay,
+            tree: tree,
             zoomRoot: zoomRoot,
             colorMode: colorMode,
             showLogicalSizes: showLogicalSizes
         )
-        let centerTitle = overlay.name(of: zoomRoot)
+        let centerTitle = tree.name(of: zoomRoot)
         let centerSizeText = SizeFormatter.string(fromBytes: layout.totalSize)
 
         GeometryReader { geo in
@@ -64,7 +64,7 @@ public struct SunburstCanvasView: View {
                 .id(zoomRoot)
                 .transition(.scale(scale: 0.94).combined(with: .opacity))
 
-                // Isolated 120Hz hover highlight + radial lift + HUD overlay
+                // Isolated hover highlight + radial lift + HUD overlay
                 SunburstHoverOverlayView(
                     hoverState: hoverState,
                     canvasSize: size
@@ -112,10 +112,10 @@ public struct SunburstCanvasView: View {
                     if !hovered.isVirtual {
                         Button("Add to Review List") { onStage(ref) }
                         Button("Reveal in Finder") {
-                            FileActions.revealInFinder(path: overlay.fullDiskPath(for: ref))
+                            FileActions.revealInFinder(path: tree.fullDiskPath(for: ref))
                         }
                         Button("Copy Path") {
-                            FileActions.copyToPasteboard(overlay.displayPath(for: ref))
+                            FileActions.copyToPasteboard(tree.displayPath(for: ref))
                         }
                     }
                 }

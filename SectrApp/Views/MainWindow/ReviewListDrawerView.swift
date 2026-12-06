@@ -76,7 +76,7 @@ public struct ReviewListDrawerView: View {
 
             HStack(spacing: 10) {
                 Label {
-                    let snapCount = model.overlay?.baseSnapshot.metadata.localSnapshotCount ?? 0
+                    let snapCount = model.tree?.metadata.localSnapshotCount ?? 0
                     if snapCount > 0 {
                         Text("Moving to Trash does not reclaim space until Trash is emptied, and \(snapCount) local snapshot(s) may still hold blocks until expired.")
                     } else {
@@ -121,7 +121,7 @@ public struct TrashConfirmationSheet: View {
         let items = model.reviewItems
         let largest = items.sorted { $0.allocatedSize > $1.allocatedSize }.prefix(5)
         let cloudItems = model.cloudReviewItems
-        let snapCount = model.overlay?.baseSnapshot.metadata.localSnapshotCount ?? 0
+        let snapCount = model.tree?.metadata.localSnapshotCount ?? 0
 
         VStack(alignment: .leading, spacing: 14) {
             Label {
