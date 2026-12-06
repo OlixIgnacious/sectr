@@ -31,7 +31,7 @@ xcodebuild \
   -project "${ROOT_DIR}/Sectr.xcodeproj" \
   -scheme "Sectr App Store" \
   -configuration Release \
-  -destination 'platform=macOS' \
+  -destination 'generic/platform=macOS' \
   -derivedDataPath "${DERIVED_DATA}" \
   CODE_SIGNING_ALLOWED=NO \
   MARKETING_VERSION="${VERSION}" \
