@@ -169,6 +169,15 @@ public struct MainWorkspaceView: View {
                         .font(.headline)
                 }
 
+                if let waiting = model.scanPreflightMessage {
+                    Label(waiting, systemImage: "lock.shield")
+                        .font(.subheadline)
+                        .foregroundStyle(.orange)
+                    Text("Answer the macOS prompt to continue. Choosing \"Don't Allow\" skips that folder.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
                 if let prog = model.scanProgress {
                     Text("\(prog.filesScanned.formatted()) files • \(prog.directoriesScanned.formatted()) dirs • \(SizeFormatter.string(fromBytes: prog.bytesScanned))")
                         .font(.subheadline.monospacedDigit())
@@ -326,11 +335,11 @@ public struct MainWorkspaceView: View {
         HStack(spacing: 10) {
             Image(systemName: "arrow.triangle.2.circlepath")
                 .foregroundStyle(.blue)
-            Text("FSEvents history was dropped or wrapped while away. Run a full scan to ensure exact totals.")
+            Text("Some file changes couldn't be tracked while Sectr was away. Rescan to make sure the totals are exact.")
                 .font(.caption)
             Spacer()
-            Button("Rescan Now") {
-                model.startScan(target: .macintoshHD)
+            Button(model.rescanTitle) {
+                model.rescan()
             }
             .buttonStyle(.bordered)
             .controlSize(.small)

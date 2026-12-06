@@ -30,6 +30,15 @@ struct SectrApp: App {
                 }
         }
         .defaultSize(width: 1120, height: 740)
+        .commands {
+            CommandGroup(after: .newItem) {
+                Button(model.rescanTitle) {
+                    model.rescan()
+                }
+                .keyboardShortcut("r", modifiers: [.command])
+                .disabled(model.isScanning)
+            }
+        }
 
         MenuBarExtra {
             MenuBarPopoverView(
