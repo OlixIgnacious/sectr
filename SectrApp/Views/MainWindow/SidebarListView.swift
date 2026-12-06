@@ -13,6 +13,10 @@ public struct SidebarListView: View {
             if let tree = model.tree, let zoomRoot = model.zoomRoot {
                 breadcrumbBar(tree: tree)
                 Divider()
+                if model.hasStaleChanges(around: zoomRoot) {
+                    staleNotice(tree: tree, zoomRoot: zoomRoot)
+                    Divider()
+                }
 
                 if !model.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     searchResultsList(tree: tree)
@@ -27,6 +31,32 @@ public struct SidebarListView: View {
                 )
             }
         }
+    }
+
+    /// Some folders here changed after the scan and were too large to refresh automatically.
+    private func staleNotice(tree: FileTree, zoomRoot: NodeRef) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "arrow.triangle.2.circlepath")
+                .foregroundStyle(.orange)
+            Text(model.isShowingSummary
+                 ? "Some folders changed since this summary was saved."
+                 : "Some folders here changed since the scan.")
+                .font(.caption)
+            Spacer()
+            if model.isShowingSummary || zoomRoot == tree.rootRef {
+                Button(model.rescanTitle) { model.rescan() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(model.isScanning)
+            } else {
+                Button("Refresh \(tree.name(of: zoomRoot))") { model.refreshFolder(zoomRoot) }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(Color.orange.opacity(0.08))
     }
 
     private func breadcrumbBar(tree: FileTree) -> some View {
@@ -92,6 +122,12 @@ public struct SidebarListView: View {
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
+                        if model.isStale(ref) {
+                            Label("Changed since scan", systemImage: "arrow.triangle.2.circlepath")
+                                .font(.caption2)
+                                .foregroundStyle(.orange)
+                                .help("Files in this folder changed after the scan. Right-click and choose Refresh This Folder.")
+                        }
                     }
 
                     Spacer()
@@ -115,6 +151,9 @@ public struct SidebarListView: View {
                 .contextMenu {
                     if node?.isDirectory == true {
                         Button("Zoom In") { model.drillDown(to: ref) }
+                    }
+                    if node?.isDirectory == true && node?.isVirtual == false && !model.isShowingSummary {
+                        Button("Refresh This Folder") { model.refreshFolder(ref) }
                     }
                     if node?.isVirtual == false {
                         Button("Add to Review List") { model.addToReviewList(ref) }

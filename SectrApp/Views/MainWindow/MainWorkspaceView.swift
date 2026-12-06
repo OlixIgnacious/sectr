@@ -69,6 +69,9 @@ public struct MainWorkspaceView: View {
             statusFooter
         }
         .navigationTitle("")
+        // FSEvents are watched only while this window is open.
+        .onAppear { model.setMainWindowVisible(true) }
+        .onDisappear { model.setMainWindowVisible(false) }
         .sheet(isPresented: $model.isConfirmingTrash) {
             TrashConfirmationSheet(model: model)
         }

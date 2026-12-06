@@ -109,6 +109,51 @@ public enum TreeRefresher {
         return .replace(index: index, with: sub)
     }
 
+    public struct FSEventEdits: Sendable {
+        public var edits: [SnapshotSplicer.Edit] = []
+        /// Folders whose recursive change was too large to rescan automatically.
+        public var tooLarge: [String] = []
+    }
+
+    /// Edits for one batch of FSEvents paths. Recursive paths get a subtree rescan when the folder
+    /// holds at most `descendantLimit` entries; larger ones (and the scan root) are returned in
+    /// `tooLarge`. Changed directories get a one-level refresh. A path not in the tree yet (a new
+    /// folder) refreshes its closest existing ancestor, which scans it in.
+    public static func fsEventEdits(
+        in base: DiskSnapshot,
+        changed: Set<String>,
+        recursive: Set<String>,
+        descendantLimit: UInt32,
+        scanner: LocalAPFSScanner = LocalAPFSScanner()
+    ) async -> FSEventEdits {
+        var result = FSEventEdits()
+        var recursiveIndices = Set<Int32>()
+        for path in recursive.sorted() {
+            guard let idx = base.nearestExistingIndex(forDiskPath: path),
+                  recursiveIndices.insert(idx).inserted else { continue }
+            let node = base.node(at: idx)
+            guard !node.isVirtual else { continue }
+            if idx == 0 || node.descendantCount > descendantLimit {
+                result.tooLarge.append(base.fullDiskPath(for: idx))
+                continue
+            }
+            SectrLog.fsevents.info("Recursive rescan of \(base.fullDiskPath(for: idx), privacy: .public)")
+            if let edit = await subtreeEdit(in: base, at: idx, scanner: scanner) {
+                result.edits.append(edit)
+            }
+        }
+        var oneLevelIndices = Set<Int32>()
+        for path in changed.sorted() {
+            guard let idx = base.nearestExistingIndex(forDiskPath: path),
+                  !recursiveIndices.contains(idx),
+                  oneLevelIndices.insert(idx).inserted else { continue }
+            let node = base.node(at: idx)
+            guard node.isDirectory, !node.isVirtual else { continue }
+            result.edits += await oneLevelEdits(in: base, directory: idx, scanner: scanner)
+        }
+        return result
+    }
+
     private static func scanFolder(_ path: String, scanner: LocalAPFSScanner, options: ScanOptions) async -> DiskSnapshot? {
         try? await scanner.scan(target: .folder(URL(fileURLWithPath: path, isDirectory: true)), options: options)
     }

@@ -142,6 +142,20 @@ public final class AppModel {
     private var pendingChangedDirs = Set<String>()
     private var pendingRecursiveDirs = Set<String>()
     private var isFSEventUpdateQueued = false
+    /// Folders (disk paths) that changed since the scan and weren't refreshed automatically.
+    /// The sidebar shows them as "Changed since scan".
+    public private(set) var stalePaths: Set<String> = []
+    /// The watcher runs only while the main window is open.
+    private var isMainWindowVisible = false
+    /// Newest FSEvents ID already reflected in (or marked on) the tree; the watcher resumes here.
+    private var processedEventID: UInt64 = 0
+
+    /// A recursive change in a folder with more entries than this is marked, not rescanned.
+    nonisolated static let autoRefreshDescendantLimit: UInt32 = 50_000
+    /// A batch touching more folders than this (e.g. history replayed after a long time) is marked.
+    nonisolated static let autoRefreshBatchLimit = 2_000
+    /// Past this many marked folders, marks collapse to the top-level folders that contain them.
+    nonisolated static let maxStalePaths = 500
     private var isBackgroundSummaryScanRunning: Bool = false
     /// Only the newest scan-list load and diff may publish (they finish off the main actor).
     private var storedScansGeneration: UInt64 = 0
@@ -237,7 +251,7 @@ public final class AppModel {
             // A scan started meanwhile wins.
             guard let summary, tree == nil, !isScanning else { return }
             SectrLog.scan.info("Showing the stored summary of \(summary.metadata.rootDisplayPath, privacy: .public) from \(summary.metadata.timestamp, privacy: .public): \(summary.nodeCount, privacy: .public) folders")
-            installSnapshot(summary, startWatcher: false)
+            installSnapshot(summary)
         }
     }
 
@@ -326,7 +340,7 @@ public final class AppModel {
                 SectrLog.scan.info("Scan finished: \(snapshot.nodeCount, privacy: .public) entries, \(snapshot.metadata.inaccessibleCount, privacy: .public) inaccessible, \(SectrLog.elapsedMs(since: scanStart), privacy: .public) ms")
 
                 approximatePurgeableBytes = nil
-                installSnapshot(snapshot, startWatcher: true)
+                installSnapshot(snapshot)
                 lastScanTarget = resolvedTarget
                 isScanning = false
                 isBackgroundThrottledScan = false
@@ -460,7 +474,7 @@ public final class AppModel {
         }
     }
 
-    private func installSnapshot(_ snapshot: DiskSnapshot, startWatcher: Bool) {
+    private func installSnapshot(_ snapshot: DiskSnapshot) {
         if snapshot.metadata.scanRootPath.hasPrefix("/") && !snapshot.metadata.isSummary {
             self.lastLocalSnapshot = snapshot
         }
@@ -485,18 +499,9 @@ public final class AppModel {
         devBloatFindings = []
         refreshDevBloat()
 
-        if startWatcher {
-            let watcher = FSEventsWatcher(
-                rootPath: snapshot.metadata.scanRootPath,
-                excludedPaths: Self.ownDataExclusionPaths
-            ) { [weak self] batch in
-                Task { @MainActor in
-                    await self?.enqueueFSEventBatch(batch)
-                }
-            }
-            watcher.start(sinceEventID: snapshot.metadata.lastFSEventID)
-            self.fsWatcher = watcher
-        }
+        stalePaths = []
+        processedEventID = snapshot.metadata.lastFSEventID
+        updateWatcher()
     }
 
     // MARK: - Navigation
@@ -694,7 +699,7 @@ public final class AppModel {
             enqueueTreeUpdate("Put Back", refreshDevBloatNow: true) { base in
                 var edits: [SnapshotSplicer.Edit] = []
                 for parent in parents {
-                    if let idx = Self.nearestExistingIndex(in: base, forDiskPath: parent) {
+                    if let idx = base.nearestExistingIndex(forDiskPath: parent) {
                         edits += await TreeRefresher.oneLevelEdits(in: base, directory: idx)
                     }
                 }
@@ -780,7 +785,7 @@ public final class AppModel {
         }
 
         let zoom = zoomPath
-            .flatMap { Self.nearestExistingIndex(in: snapshot, forDiskPath: $0) }
+            .flatMap { snapshot.nearestExistingIndex(forDiskPath: $0) }
             .map { newTree.ref($0) } ?? newTree.rootRef
         zoomRoot = zoom
         rebuildBreadcrumbs(to: zoom)
@@ -802,33 +807,63 @@ public final class AppModel {
         }
     }
 
-    /// The node at `diskPath`, or its closest ancestor that is in the tree.
-    nonisolated static func nearestExistingIndex(in snapshot: DiskSnapshot, forDiskPath diskPath: String) -> Int32? {
-        var path = diskPath
-        while true {
-            if let idx = snapshot.resolveIndex(forDiskPath: path) { return idx }
-            let parent = (path as NSString).deletingLastPathComponent
-            if parent == path || parent.isEmpty { return nil }
-            path = parent
-        }
-    }
-
     /// Rescans ~/.Trash when it's part of the tree, so trashed and restored items are counted there.
     nonisolated static func trashRefreshEdit(in base: DiskSnapshot) async -> SnapshotSplicer.Edit? {
         guard let idx = base.resolveIndex(forDiskPath: Permissions.realHomeDirectory() + "/.Trash") else { return nil }
         return await TreeRefresher.subtreeEdit(in: base, at: idx)
     }
 
-    // MARK: - FSEvents
+    // MARK: - FSEvents: refresh small changes, mark the rest "Changed since scan"
 
-    private func enqueueFSEventBatch(_ batch: FSEventBatch) async {
+    /// Called by the main window. Watching only while it's open saves energy; on reopen the
+    /// watcher replays what happened meanwhile from `processedEventID`.
+    public func setMainWindowVisible(_ visible: Bool) {
+        guard visible != isMainWindowVisible else { return }
+        isMainWindowVisible = visible
+        updateWatcher()
+    }
+
+    private func updateWatcher() {
+        let root = tree?.metadata.scanRootPath ?? ""
+        let shouldWatch = isMainWindowVisible && root.hasPrefix("/") && processedEventID > 0
+        guard shouldWatch else {
+            if let watcher = fsWatcher {
+                watcher.stop()
+                fsWatcher = nil
+                SectrLog.fsevents.info("Watcher paused at event \(self.processedEventID, privacy: .public)")
+            }
+            return
+        }
+        guard fsWatcher == nil else { return }
+        let watcher = FSEventsWatcher(rootPath: root, excludedPaths: Self.ownDataExclusionPaths) { [weak self] batch in
+            Task { @MainActor in
+                self?.handleFSEventBatch(batch)
+            }
+        }
+        watcher.start(sinceEventID: processedEventID)
+        fsWatcher = watcher
+    }
+
+    private func handleFSEventBatch(_ batch: FSEventBatch) {
         let sample = (Array(batch.recursiveScanPaths) + Array(batch.changedDirectoryPaths)).prefix(5).joined(separator: " | ")
         SectrLog.fsevents.info("Batch: \(batch.changedDirectoryPaths.count, privacy: .public) changed, \(batch.recursiveScanPaths.count, privacy: .public) recursive, fullRescan=\(batch.requiresFullRescan, privacy: .public), event \(batch.latestEventID, privacy: .public): \(sample, privacy: .public)")
+        processedEventID = max(processedEventID, batch.latestEventID)
 
         if batch.requiresFullRescan {
             requiresFullRescanAlert = true
             return
         }
+        guard let tree else { return }
+        let paths = batch.changedDirectoryPaths.union(batch.recursiveScanPaths)
+
+        // A summary has no files to refresh, and a huge batch would mean minutes of rescanning:
+        // mark the top-level folders that changed instead.
+        if tree.metadata.isSummary || paths.count > Self.autoRefreshBatchLimit {
+            markStale(paths.compactMap { tree.snapshot.topLevelIndex(forDiskPath: $0) }
+                .map { tree.snapshot.fullDiskPath(for: $0) })
+            return
+        }
+
         pendingChangedDirs.formUnion(batch.changedDirectoryPaths)
         pendingRecursiveDirs.formUnion(batch.recursiveScanPaths)
         // Batches that arrive while an update is queued or running are merged into the next one.
@@ -841,37 +876,75 @@ public final class AppModel {
             let recursive = self.pendingRecursiveDirs
             self.pendingChangedDirs.removeAll()
             self.pendingRecursiveDirs.removeAll()
-            return await Self.fsEventEdits(in: base, changed: changed, recursive: recursive)
+            let result = await TreeRefresher.fsEventEdits(
+                in: base, changed: changed, recursive: recursive,
+                descendantLimit: Self.autoRefreshDescendantLimit
+            )
+            self.markStale(result.tooLarge)
+            return result.edits
         }
     }
 
-    /// Recursive paths get a subtree rescan; changed directories a one-level refresh. A path not in
-    /// the tree yet (a new folder) refreshes its closest existing ancestor, which scans it in.
-    nonisolated static func fsEventEdits(
-        in base: DiskSnapshot,
-        changed: Set<String>,
-        recursive: Set<String>
-    ) async -> [SnapshotSplicer.Edit] {
-        var edits: [SnapshotSplicer.Edit] = []
-        var recursiveIndices = Set<Int32>()
-        for path in recursive.sorted() {
-            guard let idx = nearestExistingIndex(in: base, forDiskPath: path),
-                  recursiveIndices.insert(idx).inserted else { continue }
-            SectrLog.fsevents.info("Recursive rescan of \(base.fullDiskPath(for: idx), privacy: .public)")
-            if let edit = await TreeRefresher.subtreeEdit(in: base, at: idx) {
-                edits.append(edit)
+    private func markStale<S: Sequence>(_ paths: S) where S.Element == String {
+        var updated = stalePaths
+        updated.formUnion(paths)
+        if updated.count > Self.maxStalePaths, let snapshot = tree?.snapshot {
+            updated = Set(updated.compactMap { snapshot.topLevelIndex(forDiskPath: $0) }
+                .map { snapshot.fullDiskPath(for: $0) })
+        }
+        if updated != stalePaths {
+            stalePaths = updated
+            SectrLog.fsevents.info("\(updated.count, privacy: .public) folder(s) marked as changed since the scan")
+        }
+    }
+
+    private func clearStale(inside path: String) {
+        stalePaths = stalePaths.filter { !($0 == path || Self.isPath($0, inside: path)) }
+    }
+
+    /// `true` when `ref`, or a folder inside it, changed since the scan and wasn't refreshed.
+    public func isStale(_ ref: NodeRef) -> Bool {
+        guard !stalePaths.isEmpty, let tree else { return false }
+        let path = tree.fullDiskPath(for: ref)
+        return stalePaths.contains { $0 == path || Self.isPath($0, inside: path) }
+    }
+
+    /// `true` when something at or around `ref` changed: inside it, or one of its ancestors
+    /// (changes there may include it).
+    public func hasStaleChanges(around ref: NodeRef) -> Bool {
+        guard !stalePaths.isEmpty, let tree else { return false }
+        let path = tree.fullDiskPath(for: ref)
+        return stalePaths.contains { $0 == path || Self.isPath($0, inside: path) || Self.isPath(path, inside: $0) }
+    }
+
+    /// Rescans one folder and swaps it into the tree. Refreshing the scan root is a full rescan.
+    public func refreshFolder(_ ref: NodeRef) {
+        guard let tree, !tree.metadata.isSummary, let node = tree.node(at: ref), node.isDirectory, !node.isVirtual else {
+            rescan()
+            return
+        }
+        if ref == tree.rootRef {
+            rescan()
+            return
+        }
+        let path = tree.fullDiskPath(for: ref)
+        lastActionMessage = "Refreshing \(tree.name(of: ref))…"
+        let name = tree.name(of: ref)
+        enqueueTreeUpdate("Refresh \(path)", refreshDevBloatNow: true) { [weak self] base in
+            let edit: SnapshotSplicer.Edit?
+            if let idx = base.resolveIndex(forDiskPath: path) {
+                edit = await TreeRefresher.subtreeEdit(in: base, at: idx)
+            } else {
+                edit = nil
             }
+            guard let edit else {
+                self?.lastActionMessage = "Couldn't refresh \(name). Rescan to update it."
+                return []
+            }
+            self?.clearStale(inside: path)
+            self?.lastActionMessage = nil
+            return [edit]
         }
-        var oneLevelIndices = Set<Int32>()
-        for path in changed.sorted() {
-            guard let idx = nearestExistingIndex(in: base, forDiskPath: path),
-                  !recursiveIndices.contains(idx),
-                  oneLevelIndices.insert(idx).inserted else { continue }
-            let node = base.node(at: idx)
-            guard node.isDirectory, !node.isVirtual else { continue }
-            edits += await TreeRefresher.oneLevelEdits(in: base, directory: idx)
-        }
-        return edits
     }
 
     /// Coalesces Dev & AI Bloat refreshes after live changes: at most one walk every few seconds.
@@ -1058,7 +1131,7 @@ public final class AppModel {
                 self.lastCloudSourceName = provider.displayName
                 self.lastCloudChecksums = checksums
                 self.lastS3HiddenBilling = res.hiddenBilling
-                installSnapshot(res.snapshot, startWatcher: false)
+                installSnapshot(res.snapshot)
                 self.isScanning = false
                 self.activeCancellation = nil
                 await runCrossAuditIfReady()
@@ -1118,7 +1191,7 @@ public final class AppModel {
                 self.lastCloudChecksums = res.checksums
                 self.lastS3HiddenBilling = nil
                 self.driveForDesktopDetected = res.driveForDesktopDetected
-                installSnapshot(res.snapshot, startWatcher: false)
+                installSnapshot(res.snapshot)
                 self.isScanning = false
                 self.activeCancellation = nil
                 await runCrossAuditIfReady()

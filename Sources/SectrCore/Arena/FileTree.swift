@@ -129,6 +129,41 @@ extension DiskSnapshot {
         return current
     }
 
+    /// The node at `diskPath`, or its closest ancestor that is in the tree.
+    public func nearestExistingIndex(forDiskPath diskPath: String) -> Int32? {
+        var path = diskPath
+        while true {
+            if let idx = resolveIndex(forDiskPath: path) { return idx }
+            let parent = (path as NSString).deletingLastPathComponent
+            if parent == path || parent.isEmpty { return nil }
+            path = parent
+        }
+    }
+
+    /// The top-level folder (a child of the scan root) containing `path`, or the root itself;
+    /// `nil` outside the scan. Matches only the first component, so it stays cheap for huge batches.
+    public func topLevelIndex(forDiskPath path: String) -> Int32? {
+        guard nodeCount > 0 else { return nil }
+        let root = metadata.scanRootPath
+        var candidates = [path]
+        if path.hasPrefix("/System/Volumes/Data/") {
+            candidates.append(String(path.dropFirst("/System/Volumes/Data".count)))
+        } else if let strip = metadata.stripDisplayPrefix, !strip.isEmpty {
+            candidates.append(strip + path)
+        }
+        let prefix = root == "/" ? "/" : root + "/"
+        for candidate in candidates {
+            if candidate == root { return 0 }
+            guard candidate.hasPrefix(prefix) else { continue }
+            let first = candidate.dropFirst(prefix.count).split(separator: "/").first.map(String.init) ?? ""
+            if let child = findChild(named: first, in: 0), !node(at: child).isVirtual {
+                return child
+            }
+            return 0
+        }
+        return nil
+    }
+
     /// Indices of `index` and its ancestors up to the root, innermost first.
     public func ancestorChain(of index: Int32) -> [Int32] {
         var chain: [Int32] = []

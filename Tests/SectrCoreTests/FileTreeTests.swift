@@ -230,4 +230,53 @@ struct FileTreeTests {
         #expect(fileMap(refreshed) == fileMap(fresh))
         #expect(refreshed.resolveIndex(forDiskPath: root.path + "/gone") == nil)
     }
+
+    @Test("Top-level and nearest-existing lookups accept both path spellings")
+    func topLevelAndNearestLookups() throws {
+        let base = sampleSnapshot()
+        let work = try #require(base.resolveIndex(forDiskPath: "/tmp/tree/work"))
+        #expect(base.topLevelIndex(forDiskPath: "/tmp/tree/work/large/deeper/x") == work)
+        #expect(base.topLevelIndex(forDiskPath: "/tmp/tree") == 0)
+        #expect(base.topLevelIndex(forDiskPath: "/tmp/tree/unknown/a") == 0)
+        #expect(base.topLevelIndex(forDiskPath: "/elsewhere") == nil)
+        #expect(base.nearestExistingIndex(forDiskPath: "/tmp/tree/work/new/folder") == work)
+    }
+
+    @Test("FSEvents batches refresh small folders, pick up new ones and flag large ones")
+    func fsEventEditsRefreshOrFlag() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("sectr-fse-\(UUID().uuidString)").resolvingSymlinksInPath()
+        let small = root.appendingPathComponent("small")
+        let big = root.appendingPathComponent("big")
+        try fm.createDirectory(at: small, withIntermediateDirectories: true)
+        try fm.createDirectory(at: big, withIntermediateDirectories: true)
+        for i in 0 ..< 12 {
+            try Data(repeating: 1, count: 512).write(to: big.appendingPathComponent("f\(i)"))
+        }
+        defer { try? fm.removeItem(at: root) }
+
+        let scanner = LocalAPFSScanner()
+        let base = try await scanner.scan(target: .folder(root))
+
+        try Data(repeating: 2, count: 8192).write(to: small.appendingPathComponent("added.bin"))
+        let created = small.appendingPathComponent("brand/new")
+        try fm.createDirectory(at: created, withIntermediateDirectories: true)
+        try Data(repeating: 3, count: 4096).write(to: created.appendingPathComponent("deep.bin"))
+        try Data(repeating: 4, count: 4096).write(to: big.appendingPathComponent("more"))
+
+        let result = await TreeRefresher.fsEventEdits(
+            in: base,
+            changed: [small.path, created.path],
+            recursive: [big.path],
+            descendantLimit: 10,
+            scanner: scanner
+        )
+        #expect(result.tooLarge == [big.path])
+        let refreshed = SnapshotSplicer.apply(result.edits, to: base)
+        expectWellFormed(refreshed)
+        #expect(refreshed.resolveIndex(forDiskPath: small.path + "/added.bin") != nil)
+        #expect(refreshed.resolveIndex(forDiskPath: created.path + "/deep.bin") != nil)
+        // `big` was only flagged, so its new file isn't in the tree yet.
+        #expect(refreshed.resolveIndex(forDiskPath: big.path + "/more") == nil)
+    }
 }
