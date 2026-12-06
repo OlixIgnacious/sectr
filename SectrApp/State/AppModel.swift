@@ -114,6 +114,10 @@ public final class AppModel {
     public var scanPreflightMessage: String?
     /// The folder or volume behind the tree on screen. Rescan and the daily background scan use it.
     public private(set) var lastScanTarget: ScanTarget?
+    /// Drives the Move to Trash confirmation sheet. Nothing is trashed without it.
+    public var isConfirmingTrash: Bool = false
+    /// The most recent Trash action, kept so it can be put back.
+    public private(set) var lastTrashedItems: [TrashedItem] = []
     public let bookmarks = SecurityScopedBookmarkManager()
 
     public var isAppStoreEdition: Bool {
@@ -549,6 +553,23 @@ public final class AppModel {
         guard let node = overlay.node(at: canon), !node.isVirtual else { return }
         let diskPath = overlay.fullDiskPath(for: canon)
         if reviewItems.contains(where: { $0.diskPath == diskPath }) { return }
+        if let reason = DeletionGuard.protectionReason(forPath: diskPath, ownDataDirectories: Self.ownDataExclusionPaths) {
+            SectrLog.trash.notice("Blocked from Review List: \(diskPath, privacy: .public) (\(reason, privacy: .public))")
+            lastActionMessage = "\(overlay.name(of: canon)) can't be removed: it's \(reason)."
+            return
+        }
+        // Already covered by a staged parent folder: staging it again would double-count its size
+        // and the second move would fail once the parent is in the Trash.
+        if let parent = reviewItems.first(where: { Self.isPath(diskPath, inside: $0.diskPath) }) {
+            lastActionMessage = "\(overlay.name(of: canon)) is already in the Review List via \(parent.name)."
+            return
+        }
+        // Staging a parent replaces any of its children that were staged earlier.
+        let replacedChildren = reviewItems.filter { Self.isPath($0.diskPath, inside: diskPath) }
+        if !replacedChildren.isEmpty {
+            reviewItems.removeAll { Self.isPath($0.diskPath, inside: diskPath) }
+            lastActionMessage = "Replaced \(replacedChildren.count) item(s) already inside \(overlay.name(of: canon))."
+        }
 
         reviewItems.append(
             ReviewItem(
@@ -563,6 +584,35 @@ public final class AppModel {
         isReviewListExpanded = true
     }
 
+    /// Stages by disk path, so a list that was refreshed (or a compaction that changed refs)
+    /// can never stage a different row than the one the user clicked.
+    public func addToReviewList(diskPath: String) {
+        guard let overlay else { return }
+        guard let ref = overlay.resolveRef(forDiskPath: diskPath) else {
+            lastActionMessage = "That item changed on disk. Rescan to stage it."
+            SectrLog.trash.notice("Stage by path failed, not in tree: \(diskPath, privacy: .public)")
+            return
+        }
+        addToReviewList(ref)
+    }
+
+    nonisolated static func isPath(_ path: String, inside parent: String) -> Bool {
+        let p = DeletionGuard.normalize(path)
+        let q = DeletionGuard.normalize(parent)
+        return p != q && p.hasPrefix(q == "/" ? "/" : q + "/")
+    }
+
+    /// Items in the Review List that live in iCloud Drive or a cloud-storage provider folder.
+    public var cloudReviewItems: [ReviewItem] {
+        reviewItems.filter { DeletionGuard.isCloudSynced(path: $0.diskPath) }
+    }
+
+    /// Opens the confirmation sheet. The only way to reach `recycleReviewItems()` from the UI.
+    public func requestMoveToTrash() {
+        guard !reviewItems.isEmpty else { return }
+        isConfirmingTrash = true
+    }
+
     public func removeReviewItem(_ id: UUID) {
         reviewItems.removeAll { $0.id == id }
     }
@@ -573,13 +623,29 @@ public final class AppModel {
 
     public func recycleReviewItems() {
         guard !reviewItems.isEmpty else { return }
-        let itemsToTrash = reviewItems
+        // Re-check at the last moment, in case an item reached the list some other way.
+        let ownData = Self.ownDataExclusionPaths
+        let blocked = reviewItems.filter { DeletionGuard.protectionReason(forPath: $0.diskPath, ownDataDirectories: ownData) != nil }
+        for item in blocked {
+            SectrLog.trash.notice("Refused to trash protected item: \(item.diskPath, privacy: .public)")
+        }
+        let itemsToTrash = reviewItems.filter { item in !blocked.contains { $0.id == item.id } }
+        guard !itemsToTrash.isEmpty else {
+            lastActionMessage = "Nothing was moved: every item in the Review List is protected."
+            return
+        }
         let paths = itemsToTrash.map(\.diskPath)
+        SectrLog.trash.info("Moving \(paths.count, privacy: .public) item(s) to Trash: \(paths.joined(separator: " | "), privacy: .public)")
 
+        isConfirmingTrash = false
         Task {
             let result = await FileActions.moveToTrash(paths: paths)
             let failedSet = Set(result.failedPaths.map(\.path))
             let trashedSet = Set(itemsToTrash.map(\.diskPath).filter { !failedSet.contains($0) })
+            lastTrashedItems = result.trashedItems
+            for failure in result.failedPaths {
+                SectrLog.trash.error("Trash failed for \(failure.path, privacy: .public): \(failure.error, privacy: .public)")
+            }
 
             if let overlay {
                 let trashDiskPath = Permissions.realHomeDirectory() + "/.Trash"
@@ -597,6 +663,35 @@ public final class AppModel {
             reviewItems.removeAll { trashedSet.contains($0.diskPath) }
             refreshDevBloat()
             lastActionMessage = result.advisoryMessage
+        }
+    }
+
+    /// Moves the items from the most recent Trash action back to where they were.
+    public func undoLastTrash() {
+        let items = lastTrashedItems
+        guard !items.isEmpty else { return }
+        lastTrashedItems = []
+        Task {
+            let result = await FileActions.putBack(items)
+            SectrLog.trash.info("Put back \(result.restored.count, privacy: .public) item(s); \(result.failed.count, privacy: .public) failed")
+            // Refresh the affected folders so sizes and Dev & AI Bloat reflect the restored items.
+            if let overlay {
+                var parents = Set(result.restored.map { ($0 as NSString).deletingLastPathComponent })
+                parents.insert(Permissions.realHomeDirectory() + "/.Trash")
+                for parent in parents {
+                    if let ref = overlay.resolveRef(forDiskPath: parent)
+                        ?? overlay.resolveRef(forDiskPath: "/System/Volumes/Data" + parent) {
+                        try? await overlay.refreshDirectoryOneLevel(at: ref)
+                    }
+                }
+            }
+            scheduleDevBloatRefresh()
+            if result.failed.isEmpty {
+                lastActionMessage = "Put back \(result.restored.count) item(s)."
+            } else {
+                lastTrashedItems = result.failed
+                lastActionMessage = "Put back \(result.restored.count) item(s). \(result.failed.count) couldn't be moved back: open the Trash in Finder and use Put Back."
+            }
         }
     }
 

@@ -63,6 +63,9 @@ public struct MainWorkspaceView: View {
             statusFooter
         }
         .navigationTitle("")
+        .sheet(isPresented: $model.isConfirmingTrash) {
+            TrashConfirmationSheet(model: model)
+        }
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
                 if model.isAppStoreEdition {
@@ -356,6 +359,14 @@ public struct MainWorkspaceView: View {
             Text(message)
                 .font(.caption)
             Spacer()
+            if !model.lastTrashedItems.isEmpty {
+                Button("Undo") {
+                    model.undoLastTrash()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("Put the items back where they were")
+            }
             Button("Dismiss") {
                 model.lastActionMessage = nil
             }
