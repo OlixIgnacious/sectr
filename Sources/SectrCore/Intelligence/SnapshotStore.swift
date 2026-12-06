@@ -59,10 +59,10 @@ public struct SnapshotDiffEntry: Identifiable, Sendable, Equatable {
             let minStr = SizeFormatter.signedString(fromDelta: max(0, minD))
             let maxStr = SizeFormatter.signedString(fromDelta: max(0, maxD))
             let threshStr = SizeFormatter.string(fromBytes: thresh)
-            return "\(minStr) to \(maxStr) (was ≤ \(threshStr) threshold)"
+            return "New large folder: grew by \(minStr) to \(maxStr) (previously under \(threshStr), so not tracked)"
         case .droppedBelowThresholdOrDeleted(let thresh, _, _):
             let threshStr = SizeFormatter.string(fromBytes: thresh)
-            return "Dropped ≤ \(threshStr) threshold or deleted"
+            return "Shrank below \(threshStr) or was deleted"
         }
     }
 }
