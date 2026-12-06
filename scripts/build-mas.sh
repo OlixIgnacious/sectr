@@ -18,7 +18,7 @@ BUILD_DIR="${ROOT_DIR}/build"
 # direct-download build.
 APP_DIR="${BUILD_DIR}/mas/Sectr.app"
 VERSION="${VERSION:-1.0.0}"
-BUILD_NUM="${BUILD_NUM:-3}"
+BUILD_NUM="${BUILD_NUM:-4}"
 PKG_PATH="${BUILD_DIR}/Sectr-${VERSION}-MAS.pkg"
 PROFILES_DIR="$HOME/Library/MobileDevice/Provisioning Profiles"
 if [[ -n "${MAS_PROVISIONING_PROFILE:-}" ]]; then
