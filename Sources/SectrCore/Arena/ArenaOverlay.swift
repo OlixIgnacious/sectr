@@ -4,10 +4,21 @@ import Foundation
 /// Supports tombstones, ancestor-propagated `sizeDeltas` for O(1) size reads,
 /// 1-level FSEvents directory refreshes that link existing subfolders back to the base tree,
 /// and idle compaction with a `[NodeRef: NodeRef]` remap table.
+///
+/// Thread safety: the main actor mutates the overlay (FSEvents patches, Trash moves, compaction)
+/// while background tasks (`DevBloatScanner`, `ArenaSearch`) read it. Every public entry point
+/// takes `lock`, a recursive lock, so methods can call each other while holding it.
+/// The lock is never held across an `await`.
 public final class ArenaOverlay: @unchecked Sendable {
-    public private(set) var baseSnapshot: DiskSnapshot
-    public private(set) var overlayVersion: UInt64 = 0
-    public private(set) var latestFSEventID: UInt64
+    private let lock = NSRecursiveLock()
+
+    private var _baseSnapshot: DiskSnapshot
+    private var _overlayVersion: UInt64 = 0
+    private var _latestFSEventID: UInt64
+
+    public var baseSnapshot: DiskSnapshot { lock.lock(); defer { lock.unlock() }; return _baseSnapshot }
+    public var overlayVersion: UInt64 { lock.lock(); defer { lock.unlock() }; return _overlayVersion }
+    public var latestFSEventID: UInt64 { lock.lock(); defer { lock.unlock() }; return _latestFSEventID }
 
     private var arenas: [UUID: DiskSnapshot]
     private var tombstones: Set<NodeRef> = []
@@ -17,23 +28,26 @@ public final class ArenaOverlay: @unchecked Sendable {
     private var preservedLinks: [NodeRef: NodeRef] = [:]
 
     public init(baseSnapshot: DiskSnapshot) {
-        self.baseSnapshot = baseSnapshot
-        self.latestFSEventID = baseSnapshot.metadata.lastFSEventID
+        self._baseSnapshot = baseSnapshot
+        self._latestFSEventID = baseSnapshot.metadata.lastFSEventID
         self.arenas = [baseSnapshot.arenaID: baseSnapshot]
     }
 
     public var hasPendingPatches: Bool {
-        !tombstones.isEmpty || !sizeDeltas.isEmpty || !replacedBySubArena.isEmpty
+        lock.lock(); defer { lock.unlock() }
+        return !tombstones.isEmpty || !sizeDeltas.isEmpty || !replacedBySubArena.isEmpty
     }
 
     public func updateLatestFSEventID(_ eventID: UInt64) {
-        if eventID > latestFSEventID {
-            latestFSEventID = eventID
+        lock.lock(); defer { lock.unlock() }
+        if eventID > _latestFSEventID {
+            _latestFSEventID = eventID
         }
     }
 
     /// Resolves preserved-link indirections and sub-arena root aliases to a canonical `NodeRef`.
     public func canonicalRef(for ref: NodeRef) -> NodeRef {
+        lock.lock(); defer { lock.unlock() }
         var current = ref
         var guardDepth = 0
         while guardDepth < 64 {
@@ -52,10 +66,12 @@ public final class ArenaOverlay: @unchecked Sendable {
     }
 
     public func isTombstoned(_ ref: NodeRef) -> Bool {
-        tombstones.contains(canonicalRef(for: ref)) || tombstones.contains(ref)
+        lock.lock(); defer { lock.unlock() }
+        return tombstones.contains(canonicalRef(for: ref)) || tombstones.contains(ref)
     }
 
     public func node(at ref: NodeRef) -> FileNode? {
+        lock.lock(); defer { lock.unlock() }
         let resolved = canonicalRef(for: ref)
         guard let arena = arenas[resolved.arenaID],
               resolved.index >= 0,
@@ -66,6 +82,7 @@ public final class ArenaOverlay: @unchecked Sendable {
     }
 
     public func name(of ref: NodeRef) -> String {
+        lock.lock(); defer { lock.unlock() }
         let resolved = canonicalRef(for: ref)
         guard let arena = arenas[resolved.arenaID],
               resolved.index >= 0,
@@ -76,6 +93,7 @@ public final class ArenaOverlay: @unchecked Sendable {
     }
 
     public func displayPath(for ref: NodeRef) -> String {
+        lock.lock(); defer { lock.unlock() }
         let path = fullDiskPath(for: ref)
         if let prefix = baseSnapshot.metadata.stripDisplayPrefix, !prefix.isEmpty {
             if path == prefix { return "/" }
@@ -88,6 +106,7 @@ public final class ArenaOverlay: @unchecked Sendable {
     }
 
     public func fullDiskPath(for ref: NodeRef) -> String {
+        lock.lock(); defer { lock.unlock() }
         let resolved = canonicalRef(for: ref)
         guard let targetNode = node(at: resolved) else {
             return baseSnapshot.metadata.scanRootPath
@@ -117,6 +136,7 @@ public final class ArenaOverlay: @unchecked Sendable {
 
     /// Resolves a filesystem path back to its current `NodeRef` inside the overlaid tree.
     public func resolveRef(forDiskPath diskPath: String) -> NodeRef? {
+        lock.lock(); defer { lock.unlock() }
         let rootPath = baseSnapshot.metadata.scanRootPath
         if diskPath == rootPath {
             return baseSnapshot.rootRef
@@ -138,6 +158,7 @@ public final class ArenaOverlay: @unchecked Sendable {
     }
 
     public func parentRef(of ref: NodeRef) -> NodeRef? {
+        lock.lock(); defer { lock.unlock() }
         // Walk from the exact ref's arena (after resolving preserved link if this node is a link).
         var cur = ref
         if let linked = preservedLinks[cur] {
@@ -164,6 +185,7 @@ public final class ArenaOverlay: @unchecked Sendable {
 
     /// O(1) effective size lookup thanks to ancestor-propagated `sizeDeltas`.
     public func effectiveAllocatedSize(of ref: NodeRef) -> UInt64 {
+        lock.lock(); defer { lock.unlock() }
         let canon = canonicalRef(for: ref)
         if tombstones.contains(canon) || tombstones.contains(ref) {
             return 0
@@ -176,6 +198,7 @@ public final class ArenaOverlay: @unchecked Sendable {
     }
 
     public func effectiveLogicalSize(of ref: NodeRef) -> UInt64 {
+        lock.lock(); defer { lock.unlock() }
         let canon = canonicalRef(for: ref)
         if tombstones.contains(canon) || tombstones.contains(ref) {
             return 0
@@ -187,6 +210,7 @@ public final class ArenaOverlay: @unchecked Sendable {
     /// Returns active children of `ref`, following replaced subtrees and preserved links,
     /// and re-sorting descending by effective size (+ name tie-break) when `overlayVersion > 0`.
     public func children(of ref: NodeRef, sortedByEffectiveSize: Bool = true) -> [NodeRef] {
+        lock.lock(); defer { lock.unlock() }
         let canon = canonicalRef(for: ref)
         if tombstones.contains(canon) { return [] }
 
@@ -214,7 +238,7 @@ public final class ArenaOverlay: @unchecked Sendable {
             }
         }
 
-        if sortedByEffectiveSize && overlayVersion > 0 {
+        if sortedByEffectiveSize && _overlayVersion > 0 {
             result.sort { lhs, rhs in
                 let ls = effectiveAllocatedSize(of: lhs)
                 let rs = effectiveAllocatedSize(of: rhs)
@@ -229,6 +253,7 @@ public final class ArenaOverlay: @unchecked Sendable {
 
     /// Marks `ref` deleted and subtracts its current effective size from every ancestor.
     public func tombstone(_ ref: NodeRef) {
+        lock.lock(); defer { lock.unlock() }
         let canon = canonicalRef(for: ref)
         guard !tombstones.contains(canon) else { return }
         let removedSize = Int64(clamping: effectiveAllocatedSize(of: canon))
@@ -236,12 +261,13 @@ public final class ArenaOverlay: @unchecked Sendable {
         if removedSize != 0 {
             propagateDelta(-removedSize, startingAtParentOf: canon)
         }
-        overlayVersion &+= 1
+        _overlayVersion &+= 1
     }
 
     /// Models Sectr's Trash action: an APFS rename moves bytes from `sourceRef` into `~/.Trash`
     /// without freeing disk space on the Data volume.
     public func applyTrashRename(sourceRef: NodeRef, trashDirRef: NodeRef?) {
+        lock.lock(); defer { lock.unlock() }
         let canonSource = canonicalRef(for: sourceRef)
         let movedBytes = Int64(clamping: effectiveAllocatedSize(of: canonSource))
         tombstone(canonSource)
@@ -249,7 +275,7 @@ public final class ArenaOverlay: @unchecked Sendable {
             let canonTrash = canonicalRef(for: trashRef)
             sizeDeltas[canonTrash, default: 0] &+= movedBytes
             propagateDelta(movedBytes, startingAtParentOf: canonTrash)
-            overlayVersion &+= 1
+            _overlayVersion &+= 1
         }
     }
 
@@ -259,6 +285,7 @@ public final class ArenaOverlay: @unchecked Sendable {
         subSnapshot: DiskSnapshot,
         preservedLinks subLinks: [NodeRef: NodeRef] = [:]
     ) {
+        lock.lock(); defer { lock.unlock() }
         let canon = canonicalRef(for: targetRef)
         let oldSize = Int64(clamping: effectiveAllocatedSize(of: canon))
         let newSize = Int64(clamping: subSnapshot.node(at: 0).allocatedSize)
@@ -277,7 +304,7 @@ public final class ArenaOverlay: @unchecked Sendable {
             sizeDeltas[canon, default: 0] &+= delta
             propagateDelta(delta, startingAtParentOf: canon)
         }
-        overlayVersion &+= 1
+        _overlayVersion &+= 1
     }
 
     /// Performs a 1-level `getattrlistbulk` refresh on `dirRef`:
@@ -387,9 +414,7 @@ public final class ArenaOverlay: @unchecked Sendable {
                     let compactedIdx = finalized.compactionRemap[preIdx]
                     if compactedIdx >= 0 {
                         let newDirRef = NodeRef(arenaID: subArenaID, index: compactedIdx)
-                        arenas[item.snapshot.arenaID] = item.snapshot
-                        replacedBySubArena[newDirRef] = item.snapshot.arenaID
-                        subArenaParentSlot[item.snapshot.arenaID] = newDirRef
+                        registerNestedSubArena(item.snapshot, replacing: newDirRef)
                     }
                 }
             }
@@ -398,9 +423,19 @@ public final class ArenaOverlay: @unchecked Sendable {
         }
     }
 
+    /// Registers a freshly scanned sub-arena under a node of a replacement arena.
+    /// Synchronous so the lock is taken and released without spanning an `await`.
+    private func registerNestedSubArena(_ snapshot: DiskSnapshot, replacing dirRef: NodeRef) {
+        lock.lock(); defer { lock.unlock() }
+        arenas[snapshot.arenaID] = snapshot
+        replacedBySubArena[dirRef] = snapshot.arenaID
+        subArenaParentSlot[snapshot.arenaID] = dirRef
+    }
+
     /// Flattens `baseSnapshot` + all overlay patches into a single compacted `DiskSnapshot`
     /// and returns a `[NodeRef: NodeRef]` map so selection, breadcrumbs, zoom root, and the review list stay valid.
     public func compact(newArenaID: UUID = UUID()) -> (snapshot: DiskSnapshot, remap: [NodeRef: NodeRef]) {
+        lock.lock(); defer { lock.unlock() }
         var newNodes = ContiguousArray<FileNode>()
         newNodes.reserveCapacity(baseSnapshot.nodeCount)
         var newNames: [UInt8] = []
@@ -496,7 +531,7 @@ public final class ArenaOverlay: @unchecked Sendable {
             hardLinkDuplicatesRemoved: oldMeta.hardLinkDuplicatesRemoved,
             cloneDeduplicatedBytes: oldMeta.cloneDeduplicatedBytes,
             cloneAccountingActive: oldMeta.cloneAccountingActive,
-            lastFSEventID: latestFSEventID,
+            lastFSEventID: _latestFSEventID,
             scanDurationSeconds: oldMeta.scanDurationSeconds,
             localSnapshotCount: oldMeta.localSnapshotCount,
             approximatePurgeableBytes: oldMeta.approximatePurgeableBytes
@@ -509,19 +544,20 @@ public final class ArenaOverlay: @unchecked Sendable {
             metadata: newMeta
         )
 
-        self.baseSnapshot = compacted
+        self._baseSnapshot = compacted
         self.arenas = [newArenaID: compacted]
         self.tombstones.removeAll()
         self.sizeDeltas.removeAll()
         self.replacedBySubArena.removeAll()
         self.subArenaParentSlot.removeAll()
         self.preservedLinks.removeAll()
-        self.overlayVersion = 0
+        self._overlayVersion = 0
 
         return (compacted, remap)
     }
 
     private func propagateDelta(_ delta: Int64, startingAtParentOf ref: NodeRef) {
+        lock.lock(); defer { lock.unlock() }
         var cursor = parentRef(of: ref)
         var guardDepth = 0
         while let cur = cursor, guardDepth < 128 {

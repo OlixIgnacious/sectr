@@ -109,7 +109,7 @@ public struct DevBloatView: View {
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 16) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Reclaimable Dev & AI Footprint")
+                    Text("Potentially Reclaimable Dev & AI Footprint")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -376,6 +376,19 @@ public struct DevBloatView: View {
             .padding(.vertical, 1)
             .background(color.opacity(0.16), in: Capsule())
             .foregroundStyle(color)
+            .help(tierExplanation(tier))
+            .accessibilityLabel("\(tier.rawValue). \(tierExplanation(tier))")
+    }
+
+    private func tierExplanation(_ tier: BloatSafetyTier) -> String {
+        switch tier {
+        case .safeCache:
+            return "Rebuilt automatically by the tool that created it. Safe to remove; the next build or install may take longer."
+        case .projectArtifact:
+            return "Rebuildable, but needs a reinstall or rebuild in that project (for example npm install or pip install)."
+        case .caution:
+            return "May contain downloaded models or data that take a long time to get back. Never included in bulk actions."
+        }
     }
 
     @ViewBuilder
@@ -387,7 +400,9 @@ public struct DevBloatView: View {
                 if staged {
                     model.isReviewListExpanded = true
                 } else {
-                    model.addToReviewList(finding.ref)
+                    // By path, not ref: the row's identity is its path, so a list refresh
+                    // between render and click can't stage a different item.
+                    model.addToReviewList(diskPath: finding.diskPath)
                 }
             } label: {
                 Label(staged ? "Staged" : "Stage", systemImage: staged ? "checkmark" : "tray.and.arrow.down")

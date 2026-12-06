@@ -5,6 +5,9 @@ import SwiftUI
 public struct MainWorkspaceView: View {
     @Bindable var model: AppModel
     @State private var isSearchFocused: Bool = false
+    /// App Store first run: explain what Sectr can see before the first Open panel.
+    @AppStorage("hasSeenAccessExplainer") private var hasSeenAccessExplainer = false
+    @State private var isShowingAccessExplainer = false
 
     public init(model: AppModel) {
         self.model = model
@@ -63,6 +66,22 @@ public struct MainWorkspaceView: View {
             statusFooter
         }
         .navigationTitle("")
+        .sheet(isPresented: $model.isConfirmingTrash) {
+            TrashConfirmationSheet(model: model)
+        }
+        .sheet(isPresented: $isShowingAccessExplainer) {
+            AccessExplainerSheet {
+                hasSeenAccessExplainer = true
+                isShowingAccessExplainer = false
+                // Let the sheet finish dismissing before the Open panel appears.
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(300))
+                    runOpenPanel()
+                }
+            } onCancel: {
+                isShowingAccessExplainer = false
+            }
+        }
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
                 if model.isAppStoreEdition {
@@ -169,6 +188,15 @@ public struct MainWorkspaceView: View {
                         .font(.headline)
                 }
 
+                if let waiting = model.scanPreflightMessage {
+                    Label(waiting, systemImage: "lock.shield")
+                        .font(.subheadline)
+                        .foregroundStyle(.orange)
+                    Text("Answer the macOS prompt to continue. Choosing \"Don't Allow\" skips that folder.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
                 if let prog = model.scanProgress {
                     Text("\(prog.filesScanned.formatted()) files • \(prog.directoriesScanned.formatted()) dirs • \(SizeFormatter.string(fromBytes: prog.bytesScanned))")
                         .font(.subheadline.monospacedDigit())
@@ -266,7 +294,7 @@ public struct MainWorkspaceView: View {
                 Text("Sectr Disk Analyzer")
                     .font(.title2.weight(.semibold))
                 #if APP_STORE
-                Text("Select a folder or volume to inspect disk usage—Sectr remembers granted locations securely.")
+                Text("Choose a folder or volume to see what's using space. Sectr only reads the locations you choose, and nothing is deleted without your confirmation.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -285,7 +313,7 @@ public struct MainWorkspaceView: View {
                     }
                 }
                 #else
-                Text("Fast APFS scanner with live FSEvents tracking and 120Hz visualization.")
+                Text("See what's using space on your Mac. Nothing is deleted without your confirmation.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 HStack(spacing: 12) {
@@ -326,11 +354,11 @@ public struct MainWorkspaceView: View {
         HStack(spacing: 10) {
             Image(systemName: "arrow.triangle.2.circlepath")
                 .foregroundStyle(.blue)
-            Text("FSEvents history was dropped or wrapped while away. Run a full scan to ensure exact totals.")
+            Text("Some file changes couldn't be tracked while Sectr was away. Rescan to make sure the totals are exact.")
                 .font(.caption)
             Spacer()
-            Button("Rescan Now") {
-                model.startScan(target: .macintoshHD)
+            Button(model.rescanTitle) {
+                model.rescan()
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
@@ -347,6 +375,14 @@ public struct MainWorkspaceView: View {
             Text(message)
                 .font(.caption)
             Spacer()
+            if !model.lastTrashedItems.isEmpty {
+                Button("Undo") {
+                    model.undoLastTrash()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("Put the items back where they were")
+            }
             Button("Dismiss") {
                 model.lastActionMessage = nil
             }
@@ -398,6 +434,16 @@ public struct MainWorkspaceView: View {
     }
 
     public func pickFolderAndScan() {
+        #if APP_STORE
+        if !hasSeenAccessExplainer {
+            isShowingAccessExplainer = true
+            return
+        }
+        #endif
+        runOpenPanel()
+    }
+
+    private func runOpenPanel() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -411,6 +457,47 @@ public struct MainWorkspaceView: View {
         #endif
         if panel.runModal() == .OK, let url = panel.url {
             model.startScan(target: .folder(url))
+        }
+    }
+}
+
+
+/// App Store first run: explains access and the macOS privacy prompts before the first Open panel.
+struct AccessExplainerSheet: View {
+    let onContinue: () -> Void
+    let onCancel: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label("Choose what Sectr can see", systemImage: "lock.shield")
+                .font(.title3.weight(.semibold))
+
+            VStack(alignment: .leading, spacing: 10) {
+                bullet("folder", "Sectr only reads the folders or volumes you choose in the next window. Choosing your Home folder gives the most complete picture.")
+                bullet("hand.raised", "macOS may then ask about Desktop, Documents, Downloads, iCloud Drive or other apps' data. Any answer works: \"Don't Allow\" just skips that folder.")
+                bullet("trash.slash", "Nothing is deleted unless you add it to the Review List and confirm Move to Trash. Items go to the Trash and can be put back.")
+                bullet("network.slash", "Everything stays on this Mac. Sectr doesn't upload your file names or contents.")
+            }
+
+            HStack {
+                Spacer()
+                Button("Not Now", action: onCancel)
+                Button("Choose Folder…", action: onContinue)
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(22)
+        .frame(width: 480)
+    }
+
+    private func bullet(_ symbol: String, _ text: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: symbol)
+                .frame(width: 20)
+                .foregroundStyle(.secondary)
+            Text(text)
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }

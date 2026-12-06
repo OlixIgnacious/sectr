@@ -37,12 +37,17 @@ public struct SnapshotDiffView: View {
                 }
 
                 HStack {
-                    Text("Net Non-Virtual Delta:")
+                    Text("Net change (excluding system & snapshots):")
                         .foregroundStyle(.secondary)
-                    Text(SizeFormatter.signedString(fromDelta: report.totalDeltaBytes))
-                        .fontWeight(.semibold)
-                        .foregroundStyle(report.totalDeltaBytes > 0 ? .red : .green)
-                        .monospacedDigit()
+                    // Arrow + sign, so colour isn't the only cue.
+                    Label(
+                        SizeFormatter.signedString(fromDelta: report.totalDeltaBytes),
+                        systemImage: report.totalDeltaBytes > 0 ? "arrow.up" : "arrow.down"
+                    )
+                    .fontWeight(.semibold)
+                    .foregroundStyle(report.totalDeltaBytes > 0 ? .red : .green)
+                    .monospacedDigit()
+                    .help("Tracks the top 4 folder levels and any folder of 50 MB or more")
                     Spacer()
                     Picker("Filter", selection: $filterMode) {
                         ForEach(DiffFilter.allCases, id: \.self) { f in
@@ -71,7 +76,7 @@ public struct SnapshotDiffView: View {
                     ContentUnavailableView(
                         "No Directory Deltas",
                         systemImage: "checkmark.circle",
-                        description: Text("No tracked directories changed between these two scans.")
+                        description: Text("No tracked folders changed between these two scans. Sectr tracks the top 4 folder levels and any folder of 50 MB or more.")
                     )
                 } else {
                     List(filtered) { entry in

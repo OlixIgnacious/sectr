@@ -30,6 +30,29 @@ struct SectrApp: App {
                 }
         }
         .defaultSize(width: 1120, height: 740)
+        .commands {
+            CommandGroup(after: .newItem) {
+                Button(model.rescanTitle) {
+                    model.rescan()
+                }
+                .keyboardShortcut("r", modifiers: [.command])
+                .disabled(model.isScanning)
+            }
+            CommandGroup(after: .pasteboard) {
+                Divider()
+                Button("Move Review List to Trash…") {
+                    model.requestMoveToTrash()
+                }
+                .keyboardShortcut(.delete, modifiers: [.command, .shift])
+                .disabled(model.reviewItems.isEmpty)
+
+                Button("Put Back Last Trashed Items") {
+                    model.undoLastTrash()
+                }
+                .keyboardShortcut("z", modifiers: [.command, .option])
+                .disabled(model.lastTrashedItems.isEmpty)
+            }
+        }
 
         MenuBarExtra {
             MenuBarPopoverView(

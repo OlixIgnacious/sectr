@@ -110,6 +110,14 @@ public final class AppModel {
     public var fdaGranted: Bool = true
     public var approximatePurgeableBytes: UInt64?
     public var requiresFullRescanAlert: Bool = false
+    /// Shown under "Scanning filesystem…" while macOS asks for access to a protected folder.
+    public var scanPreflightMessage: String?
+    /// The folder or volume behind the tree on screen. Rescan and the daily background scan use it.
+    public private(set) var lastScanTarget: ScanTarget?
+    /// Drives the Move to Trash confirmation sheet. Nothing is trashed without it.
+    public var isConfirmingTrash: Bool = false
+    /// The most recent Trash action, kept so it can be put back.
+    public private(set) var lastTrashedItems: [TrashedItem] = []
     public let bookmarks = SecurityScopedBookmarkManager()
 
     public var isAppStoreEdition: Bool {
@@ -124,14 +132,37 @@ public final class AppModel {
     private var activeCancellation: ScanCancellationToken?
     private var fsWatcher: FSEventsWatcher?
     private var searchTask: Task<Void, Never>?
-    private var idleCompactionTask: Task<Void, Never>?
+    private var searchCancellation: ScanCancellationToken?
+    private var devBloatRefreshTask: Task<Void, Never>?
+    private var devBloatGeneration: UInt64 = 0
     private var pendingFSEventBatches: [FSEventBatch] = []
     private var isProcessingFSEvents: Bool = false
+    private var isBackgroundSummaryScanRunning: Bool = false
 
     nonisolated public static var snapshotStorageDirectory: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
         return base.appendingPathComponent("Sectr/LastSnapshot", isDirectory: true)
+    }
+
+    /// Folders Sectr itself writes to. FSEvents from these are ignored (otherwise every snapshot
+    /// save triggers a refresh, an idle compaction and another save) and they can't be trashed.
+    nonisolated public static var ownDataExclusionPaths: [String] {
+        var urls: [URL] = [
+            snapshotStorageDirectory.deletingLastPathComponent(),
+            SnapshotStore.defaultDatabaseURL.deletingLastPathComponent(),
+            FileManager.default.temporaryDirectory
+        ]
+        if let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first,
+           let bundleID = Bundle.main.bundleIdentifier {
+            urls.append(caches.appendingPathComponent(bundleID, isDirectory: true))
+        }
+        if DistributionProfile.isAppStore {
+            // The whole sandbox container: ~/Library/Containers/com.olixstudios.Sectr/Data
+            urls.append(URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true))
+        }
+        let paths = urls.map { $0.resolvingSymlinksInPath().standardizedFileURL.path }
+        return Array(Set(paths)).sorted()
     }
 
     public init() {
@@ -217,16 +248,10 @@ public final class AppModel {
         #endif
 
         cancelActiveScan()
-        fsWatcher?.stop()
-        fsWatcher = nil
 
-        // Release/unmap previous snapshot before scanning so old + builder + compacted never coexist (~1 GB guard).
-        overlay = nil
-        zoomRoot = nil
-        breadcrumbs = []
-        selectedRef = nil
+        // Keep the previous tree (and its watcher) until the new scan succeeds, so Cancel or a
+        // failed scan leaves the user with their last result instead of an empty window.
         searchResults = []
-        approximatePurgeableBytes = nil
         requiresFullRescanAlert = false
         statusBanner = nil
 
@@ -236,7 +261,32 @@ public final class AppModel {
         isBackgroundThrottledScan = (qos == .backgroundThrottled)
         scanProgress = nil
 
+        let preflightRoot: String? = {
+            if case .folder(let url) = resolvedTarget { return url.standardizedFileURL.path }
+            return nil
+        }()
+        let runPreflight = !skipTCC && qos != .backgroundThrottled
+        SectrLog.scan.info("Scan requested: target=\(preflightRoot ?? "Macintosh HD", privacy: .public) workers=\(workers, privacy: .public) qos=\(String(describing: qos), privacy: .public) skipTCC=\(skipTCC, privacy: .public)")
+
         Task {
+            // Touch protected folders one at a time before workers start, so macOS consent prompts
+            // appear up front instead of silently blocking a worker thread mid-scan.
+            if runPreflight, let root = preflightRoot {
+                for target in Permissions.tccPreflightTargets(scanRoot: root) {
+                    guard !token.isCancelled else { break }
+                    scanPreflightMessage = "Waiting for macOS permission to read \(target.label)…"
+                    let waitStart = ContinuousClock.now
+                    let path = target.path
+                    let readable = await Task.detached(priority: .userInitiated) {
+                        Permissions.preflightAccess(path: path)
+                    }.value
+                    SectrLog.scan.info("Preflight \(target.label, privacy: .public) (\(path, privacy: .public)): \(readable ? "readable" : "denied", privacy: .public) after \(SectrLog.elapsedMs(since: waitStart), privacy: .public) ms")
+                }
+                scanPreflightMessage = nil
+            }
+            guard !token.isCancelled else { return }
+
+            let scanStart = ContinuousClock.now
             let scanner = LocalAPFSScanner()
             let options = ScanOptions(
                 workerCount: workers,
@@ -255,9 +305,13 @@ public final class AppModel {
                         self?.scanProgress = prog
                     }
                 }
-                guard !token.isCancelled else { return }
+                // A newer scan may have started while this one was finishing.
+                guard !token.isCancelled, activeCancellation === token else { return }
+                SectrLog.scan.info("Scan finished: \(snapshot.nodeCount, privacy: .public) entries, \(snapshot.metadata.inaccessibleCount, privacy: .public) inaccessible, \(SectrLog.elapsedMs(since: scanStart), privacy: .public) ms")
 
+                approximatePurgeableBytes = nil
                 installSnapshot(snapshot, startWatcher: true)
+                lastScanTarget = resolvedTarget
                 isScanning = false
                 isBackgroundThrottledScan = false
                 activeCancellation = nil
@@ -283,74 +337,145 @@ public final class AppModel {
                         }
                     }
                 }
-            } catch is CancellationError {
-                isScanning = false
-                activeCancellation = nil
-            } catch StorageProviderError.cancelled {
-                isScanning = false
-                isBackgroundThrottledScan = false
-                activeCancellation = nil
-                statusBanner = "Scan cancelled."
             } catch {
+                let isProviderCancel: Bool = {
+                    if let providerError = error as? StorageProviderError, case .cancelled = providerError { return true }
+                    return false
+                }()
+                let wasCancelled = (error is CancellationError) || token.isCancelled || isProviderCancel
+                let reasonText = wasCancelled ? "cancelled" : error.localizedDescription
+                SectrLog.scan.info("Scan ended early: \(reasonText, privacy: .public)")
+                // Only touch shared state if this scan is still the current one; otherwise a newer
+                // scan owns isScanning / activeCancellation and must keep them.
+                guard activeCancellation === token || activeCancellation == nil else { return }
                 isScanning = false
                 isBackgroundThrottledScan = false
                 activeCancellation = nil
-                statusBanner = error.localizedDescription
+                lastActionMessage = wasCancelled
+                    ? (overlay == nil ? "Scan cancelled." : "Scan cancelled. Showing your previous results.")
+                    : "Scan failed: \(error.localizedDescription)"
             }
+        }
+    }
+
+    /// Rescans whatever produced the tree on screen (falls back to Macintosh HD / the first saved location).
+    public func rescan() {
+        activeTab = .explorer
+        if let target = lastScanTarget {
+            #if APP_STORE
+            if case .folder(let url) = target,
+               let saved = bookmarks.grantedLocations.first(where: { $0.url.standardizedFileURL.path == url.standardizedFileURL.path }) {
+                startScan(target: .folder(saved.url))
+                return
+            }
+            #endif
+            startScan(target: target)
+        } else {
+            startScan(target: .macintoshHD)
+        }
+    }
+
+    /// Human-readable name of the rescan target, e.g. "Rescan olixstudios".
+    public var rescanTitle: String {
+        guard let target = lastScanTarget else {
+            return isAppStoreEdition ? "Rescan" : "Rescan Macintosh HD"
+        }
+        switch target {
+        case .macintoshHD:
+            return "Rescan Macintosh HD"
+        case .folder(let url):
+            return "Rescan \(url.lastPathComponent.isEmpty ? url.path : url.lastPathComponent)"
         }
     }
 
     public func cancelActiveScan() {
         activeCancellation?.cancel()
         activeCancellation = nil
+        scanPreflightMessage = nil
         isScanning = false
         isBackgroundThrottledScan = false
     }
 
+    /// Daily background scan: a low-priority, summary-only scan of the last scanned root.
+    /// It records a Growth Diff entry in SQLite and never replaces the tree on screen.
+    /// Returns when the scan has finished (so the scheduler's completion is reported honestly).
     public func runBackgroundIncrementalOrFullScan() async {
-        guard !isScanning else { return }
-        if let overlay {
-            let replay = await FSEventsWatcher.replayHistoricalEvents(
-                rootPath: overlay.baseSnapshot.metadata.scanRootPath,
-                sinceEventID: overlay.latestFSEventID
-            )
-            if !replay.requiresFullRescan {
-                await applyFSEventBatch(replay)
-                let (compacted, remap) = overlay.compact()
-                applyRemap(remap, newOverlay: overlay)
-                try? SnapshotPersistence.save(compacted, to: Self.snapshotStorageDirectory)
-                if let store = snapshotStore {
-                    _ = try? store.record(snapshot: compacted, scanKind: .incrementalFSEvents)
-                    refreshStoredScansAndDiff()
-                }
-                refreshDevBloat()
-                return
-            }
+        guard !isScanning, !isBackgroundSummaryScanRunning else {
+            SectrLog.scan.info("Background scan skipped: a scan is already running")
+            return
+        }
+        guard let target = lastScanTarget else {
+            SectrLog.scan.info("Background scan skipped: nothing scanned yet")
+            return
         }
         #if APP_STORE
-        if let firstGranted = bookmarks.grantedLocations.first?.url {
-            startScan(target: .folder(firstGranted), workers: 4, qos: .backgroundThrottled)
+        // Only rescan a location the user granted; never prompt from the background.
+        if case .folder(let url) = target {
+            guard let saved = bookmarks.grantedLocations.first(where: {
+                $0.url.standardizedFileURL.path == url.standardizedFileURL.path
+            }) else {
+                SectrLog.scan.info("Background scan skipped: \(url.path, privacy: .public) is no longer granted")
+                return
+            }
+            bookmarks.ensureAccess(for: saved.url)
         }
-        #else
-        startScan(target: .macintoshHD, workers: 4, qos: .backgroundThrottled)
         #endif
+
+        isBackgroundSummaryScanRunning = true
+        defer { isBackgroundSummaryScanRunning = false }
+        let start = ContinuousClock.now
+        SectrLog.scan.info("Background summary scan started")
+        let options = ScanOptions(
+            workerCount: 4,
+            skipTCCProtectedWhenNoFDA: !isAppStoreEdition,
+            enableCloneAccounting: true,
+            includeTelemetryVirtualSlices: false,
+            qos: .backgroundThrottled
+        )
+        do {
+            let snapshot = try await LocalAPFSScanner().scan(target: target, options: options)
+            if let store = snapshotStore {
+                _ = try await Task.detached(priority: .background) {
+                    try store.record(snapshot: snapshot, scanKind: .full)
+                }.value
+                refreshStoredScansAndDiff()
+            }
+            SectrLog.scan.info("Background summary scan finished: \(snapshot.nodeCount, privacy: .public) entries in \(SectrLog.elapsedMs(since: start), privacy: .public) ms")
+        } catch {
+            SectrLog.scan.error("Background summary scan failed: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     private func installSnapshot(_ snapshot: DiskSnapshot, startWatcher: Bool) {
         if snapshot.metadata.scanRootPath.hasPrefix("/") {
             self.lastLocalSnapshot = snapshot
         }
+        fsWatcher?.stop()
+        fsWatcher = nil
+        pendingFSEventBatches.removeAll()
+
         let ov = ArenaOverlay(baseSnapshot: snapshot)
         self.overlay = ov
         let root = snapshot.rootRef
         self.zoomRoot = root
         self.breadcrumbs = [root]
         self.selectedRef = root
+        #if !APP_STORE
         self.fdaGranted = snapshot.metadata.fdaGranted
+        #endif
+        if lastScanTarget == nil, snapshot.metadata.scanRootPath.hasPrefix("/") {
+            lastScanTarget = snapshot.metadata.isFullDataVolume
+                ? .macintoshHD
+                : .folder(URL(fileURLWithPath: snapshot.metadata.scanRootPath, isDirectory: true))
+        }
+        devBloatFindings = []
         refreshDevBloat()
 
         if startWatcher {
-            let watcher = FSEventsWatcher(rootPath: snapshot.metadata.scanRootPath) { [weak self] batch in
+            let watcher = FSEventsWatcher(
+                rootPath: snapshot.metadata.scanRootPath,
+                excludedPaths: Self.ownDataExclusionPaths
+            ) { [weak self] batch in
                 Task { @MainActor in
                     await self?.enqueueFSEventBatch(batch)
                 }
@@ -397,6 +522,7 @@ public final class AppModel {
 
     private func scheduleSearch() {
         searchTask?.cancel()
+        searchCancellation?.cancel()
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty, let overlay else {
             searchResults = []
@@ -404,13 +530,16 @@ public final class AppModel {
             return
         }
         isSearching = true
+        let token = ScanCancellationToken()
+        searchCancellation = token
         searchTask = Task {
-            try? await Task.sleep(for: .milliseconds(120))
+            try? await Task.sleep(for: .milliseconds(200))
             guard !Task.isCancelled else { return }
+            // The walk runs detached; the token lets the next keystroke stop it early.
             let results = await Task.detached(priority: .userInitiated) {
-                ArenaSearch.search(query: q, in: overlay, limit: 150)
+                ArenaSearch.search(query: q, in: overlay, limit: 150, cancellation: token)
             }.value
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, !token.isCancelled else { return }
             self.searchResults = results
             self.isSearching = false
         }
@@ -424,6 +553,23 @@ public final class AppModel {
         guard let node = overlay.node(at: canon), !node.isVirtual else { return }
         let diskPath = overlay.fullDiskPath(for: canon)
         if reviewItems.contains(where: { $0.diskPath == diskPath }) { return }
+        if let reason = DeletionGuard.protectionReason(forPath: diskPath, ownDataDirectories: Self.ownDataExclusionPaths) {
+            SectrLog.trash.notice("Blocked from Review List: \(diskPath, privacy: .public) (\(reason, privacy: .public))")
+            lastActionMessage = "\(overlay.name(of: canon)) can't be removed: it's \(reason)."
+            return
+        }
+        // Already covered by a staged parent folder: staging it again would double-count its size
+        // and the second move would fail once the parent is in the Trash.
+        if let parent = reviewItems.first(where: { Self.isPath(diskPath, inside: $0.diskPath) }) {
+            lastActionMessage = "\(overlay.name(of: canon)) is already in the Review List via \(parent.name)."
+            return
+        }
+        // Staging a parent replaces any of its children that were staged earlier.
+        let replacedChildren = reviewItems.filter { Self.isPath($0.diskPath, inside: diskPath) }
+        if !replacedChildren.isEmpty {
+            reviewItems.removeAll { Self.isPath($0.diskPath, inside: diskPath) }
+            lastActionMessage = "Replaced \(replacedChildren.count) item(s) already inside \(overlay.name(of: canon))."
+        }
 
         reviewItems.append(
             ReviewItem(
@@ -438,6 +584,35 @@ public final class AppModel {
         isReviewListExpanded = true
     }
 
+    /// Stages by disk path, so a list that was refreshed (or a compaction that changed refs)
+    /// can never stage a different row than the one the user clicked.
+    public func addToReviewList(diskPath: String) {
+        guard let overlay else { return }
+        guard let ref = overlay.resolveRef(forDiskPath: diskPath) else {
+            lastActionMessage = "That item changed on disk. Rescan to stage it."
+            SectrLog.trash.notice("Stage by path failed, not in tree: \(diskPath, privacy: .public)")
+            return
+        }
+        addToReviewList(ref)
+    }
+
+    nonisolated static func isPath(_ path: String, inside parent: String) -> Bool {
+        let p = DeletionGuard.normalize(path)
+        let q = DeletionGuard.normalize(parent)
+        return p != q && p.hasPrefix(q == "/" ? "/" : q + "/")
+    }
+
+    /// Items in the Review List that live in iCloud Drive or a cloud-storage provider folder.
+    public var cloudReviewItems: [ReviewItem] {
+        reviewItems.filter { DeletionGuard.isCloudSynced(path: $0.diskPath) }
+    }
+
+    /// Opens the confirmation sheet. The only way to reach `recycleReviewItems()` from the UI.
+    public func requestMoveToTrash() {
+        guard !reviewItems.isEmpty else { return }
+        isConfirmingTrash = true
+    }
+
     public func removeReviewItem(_ id: UUID) {
         reviewItems.removeAll { $0.id == id }
     }
@@ -448,13 +623,29 @@ public final class AppModel {
 
     public func recycleReviewItems() {
         guard !reviewItems.isEmpty else { return }
-        let itemsToTrash = reviewItems
+        // Re-check at the last moment, in case an item reached the list some other way.
+        let ownData = Self.ownDataExclusionPaths
+        let blocked = reviewItems.filter { DeletionGuard.protectionReason(forPath: $0.diskPath, ownDataDirectories: ownData) != nil }
+        for item in blocked {
+            SectrLog.trash.notice("Refused to trash protected item: \(item.diskPath, privacy: .public)")
+        }
+        let itemsToTrash = reviewItems.filter { item in !blocked.contains { $0.id == item.id } }
+        guard !itemsToTrash.isEmpty else {
+            lastActionMessage = "Nothing was moved: every item in the Review List is protected."
+            return
+        }
         let paths = itemsToTrash.map(\.diskPath)
+        SectrLog.trash.info("Moving \(paths.count, privacy: .public) item(s) to Trash: \(paths.joined(separator: " | "), privacy: .public)")
 
+        isConfirmingTrash = false
         Task {
             let result = await FileActions.moveToTrash(paths: paths)
             let failedSet = Set(result.failedPaths.map(\.path))
             let trashedSet = Set(itemsToTrash.map(\.diskPath).filter { !failedSet.contains($0) })
+            lastTrashedItems = result.trashedItems
+            for failure in result.failedPaths {
+                SectrLog.trash.error("Trash failed for \(failure.path, privacy: .public): \(failure.error, privacy: .public)")
+            }
 
             if let overlay {
                 let trashDiskPath = Permissions.realHomeDirectory() + "/.Trash"
@@ -472,6 +663,35 @@ public final class AppModel {
             reviewItems.removeAll { trashedSet.contains($0.diskPath) }
             refreshDevBloat()
             lastActionMessage = result.advisoryMessage
+        }
+    }
+
+    /// Moves the items from the most recent Trash action back to where they were.
+    public func undoLastTrash() {
+        let items = lastTrashedItems
+        guard !items.isEmpty else { return }
+        lastTrashedItems = []
+        Task {
+            let result = await FileActions.putBack(items)
+            SectrLog.trash.info("Put back \(result.restored.count, privacy: .public) item(s); \(result.failed.count, privacy: .public) failed")
+            // Refresh the affected folders so sizes and Dev & AI Bloat reflect the restored items.
+            if let overlay {
+                var parents = Set(result.restored.map { ($0 as NSString).deletingLastPathComponent })
+                parents.insert(Permissions.realHomeDirectory() + "/.Trash")
+                for parent in parents {
+                    if let ref = overlay.resolveRef(forDiskPath: parent)
+                        ?? overlay.resolveRef(forDiskPath: "/System/Volumes/Data" + parent) {
+                        try? await overlay.refreshDirectoryOneLevel(at: ref)
+                    }
+                }
+            }
+            scheduleDevBloatRefresh()
+            if result.failed.isEmpty {
+                lastActionMessage = "Put back \(result.restored.count) item(s)."
+            } else {
+                lastTrashedItems = result.failed
+                lastActionMessage = "Put back \(result.restored.count) item(s). \(result.failed.count) couldn't be moved back: open the Trash in Finder and use Put Back."
+            }
         }
     }
 
@@ -503,22 +723,33 @@ public final class AppModel {
             let next = pendingFSEventBatches.removeFirst()
             await applyFSEventBatch(next)
         }
-        scheduleIdleCompaction()
+        // No idle compaction any more: rebuilding ~24M entries on the main actor (and saving
+        // 160 MB) every few seconds caused the hitches. Patches stay in the overlay until the
+        // next full scan (Phase 2 replaces the overlay with immutable snapshot swapping).
+        scheduleDevBloatRefresh()
     }
 
     private func applyFSEventBatch(_ batch: FSEventBatch) async {
         guard let overlay else { return }
         overlay.updateLatestFSEventID(batch.latestEventID)
 
+        let sample = (Array(batch.recursiveScanPaths) + Array(batch.changedDirectoryPaths)).prefix(5).joined(separator: " | ")
+        SectrLog.fsevents.info("Batch: \(batch.changedDirectoryPaths.count, privacy: .public) changed, \(batch.recursiveScanPaths.count, privacy: .public) recursive, fullRescan=\(batch.requiresFullRescan, privacy: .public), event \(batch.latestEventID, privacy: .public): \(sample, privacy: .public)")
+
         if batch.requiresFullRescan {
             requiresFullRescanAlert = true
             return
+        }
+        let batchStart = ContinuousClock.now
+        defer {
+            SectrLog.fsevents.info("Batch applied in \(SectrLog.elapsedMs(since: batchStart), privacy: .public) ms")
         }
 
         let scanner = LocalAPFSScanner()
         for dirPath in batch.recursiveScanPaths {
             if let ref = overlay.resolveRef(forDiskPath: dirPath),
                let node = overlay.node(at: ref), !node.isVirtual {
+                SectrLog.fsevents.info("Recursive rescan of \(dirPath, privacy: .public)")
                 if let subSnap = try? await scanner.scan(
                     target: .folder(URL(fileURLWithPath: dirPath)),
                     options: ScanOptions(workerCount: 4, includeTelemetryVirtualSlices: false)
@@ -536,17 +767,13 @@ public final class AppModel {
         }
     }
 
-    private func scheduleIdleCompaction() {
-        idleCompactionTask?.cancel()
-        idleCompactionTask = Task {
-            try? await Task.sleep(for: .seconds(4))
-            guard !Task.isCancelled, let overlay, overlay.hasPendingPatches else { return }
-            let (compacted, remap) = overlay.compact()
-            applyRemap(remap, newOverlay: overlay)
+    /// Coalesces Dev & AI Bloat refreshes after live changes: at most one walk every few seconds.
+    private func scheduleDevBloatRefresh(after delay: Duration = .seconds(3)) {
+        devBloatRefreshTask?.cancel()
+        devBloatRefreshTask = Task {
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
             refreshDevBloat()
-            Task.detached(priority: .utility) {
-                try? SnapshotPersistence.save(compacted, to: Self.snapshotStorageDirectory)
-            }
         }
     }
 
@@ -592,15 +819,41 @@ public final class AppModel {
             ollamaModels = []
             return
         }
+        // Generation tag: only the newest refresh may publish, so a slow older walk can't
+        // overwrite newer results.
+        devBloatGeneration &+= 1
+        let generation = devBloatGeneration
         Task.detached(priority: .utility) { [weak self] in
+            let bloatStart = ContinuousClock.now
             let findings = DevBloatScanner.scan(overlay: overlay)
+            SectrLog.devBloat.info("Dev & AI Bloat refresh #\(generation, privacy: .public): \(findings.count, privacy: .public) findings in \(SectrLog.elapsedMs(since: bloatStart), privacy: .public) ms")
             let hasOllama = findings.contains { $0.ruleName == "Ollama Local Models" }
             let models = hasOllama ? await DevBloatScanner.fetchOllamaModels() : []
             await MainActor.run { [weak self] in
-                self?.devBloatFindings = findings
-                self?.ollamaModels = models
+                guard let self, self.devBloatGeneration == generation else { return }
+                self.devBloatFindings = Self.stableMerge(old: self.devBloatFindings, new: findings)
+                self.ollamaModels = models
             }
         }
+    }
+
+    /// Keeps rows that were already on screen in the same order (so nothing moves under the
+    /// pointer) and appends new findings, largest first. Sizes still update in place.
+    nonisolated static func stableMerge(old: [DevBloatFinding], new: [DevBloatFinding]) -> [DevBloatFinding] {
+        guard !old.isEmpty else { return new }
+        let newByID = Dictionary(new.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var result: [DevBloatFinding] = []
+        result.reserveCapacity(new.count)
+        var seen = Set<String>()
+        for item in old {
+            if let updated = newByID[item.id] {
+                result.append(updated)
+                seen.insert(item.id)
+            }
+        }
+        let added = new.filter { !seen.contains($0.id) }.sorted { $0.allocatedSize > $1.allocatedSize }
+        result.append(contentsOf: added)
+        return result
     }
 
     public func isInReviewList(_ diskPath: String) -> Bool {
@@ -612,7 +865,7 @@ public final class AppModel {
             !$0.excludedByDefault && $0.safetyTier == .safeCache && $0.action == .trash
         }
         for item in safeItems {
-            addToReviewList(item.ref)
+            addToReviewList(diskPath: item.diskPath)
         }
     }
 

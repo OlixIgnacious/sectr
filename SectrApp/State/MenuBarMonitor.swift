@@ -70,6 +70,8 @@ public final class MenuBarMonitor {
                 self?.refreshCapacityFast()
             }
         }
+        // Let macOS coalesce wake-ups with other timers.
+        pollTimer?.tolerance = 5.0
     }
 
     private func updateLaunchAtLogin(enabled: Bool) {
@@ -104,6 +106,7 @@ public final class MenuBarMonitor {
                     completion(.deferred)
                     return
                 }
+                // Awaits the whole scan, so completion is reported only when it's really done.
                 await model.runBackgroundIncrementalOrFullScan()
                 completion(.finished)
             }

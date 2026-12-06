@@ -73,7 +73,7 @@ public struct MenuBarPopoverView: View {
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                     if let growth = model.latestGrowthHeadline {
-                        Text("Recent delta: \(growth)")
+                        Text("Since previous scan: \(growth)")
                             .font(.caption2)
                             .foregroundStyle(.orange)
                             .lineLimit(1)
@@ -169,7 +169,7 @@ public struct MenuBarPopoverView: View {
             Divider()
 
             HStack {
-                Text("Sectr 1.0")
+                Text("Sectr \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""))")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
                 Spacer()

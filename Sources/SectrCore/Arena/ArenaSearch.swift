@@ -25,7 +25,8 @@ public enum ArenaSearch {
     public static func search(
         query: String,
         in overlay: ArenaOverlay,
-        limit: Int = 200
+        limit: Int = 200,
+        cancellation: ScanCancellationToken? = nil
     ) -> [SearchMatch] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, limit > 0 else { return [] }
@@ -50,7 +51,13 @@ public enum ArenaSearch {
 
         // Also cache direct arena buffer searches per arena when an arena has no replaced children, or walk children.
         // Walking via active nodes in overlay guarantees tombstones & sub-arenas are accurate.
+        var visited = 0
         while let current = stack.popLast() {
+            // A newer keystroke cancels this walk; check every 512 directories.
+            visited &+= 1
+            if visited & 511 == 0, cancellation?.isCancelled == true {
+                return []
+            }
             let kids = overlay.children(of: current, sortedByEffectiveSize: false)
             for child in kids {
                 guard let node = overlay.node(at: child), !node.isVirtual else { continue }
