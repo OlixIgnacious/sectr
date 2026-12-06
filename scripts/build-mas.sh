@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Builds the Mac App Store submission package: build/Sectr-MAS.app signed with
+# Builds the Mac App Store submission package: build/mas/Sectr.app signed with
 # App Store entitlements + Sectr_MAS.provisionprofile, wrapped in a signed
 # installer .pkg ready for Transporter or `xcrun altool --upload-app`.
 #
@@ -13,9 +13,12 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DERIVED_DATA="${DERIVED_DATA:-/tmp/sectr-derived}"
 BUILD_DIR="${ROOT_DIR}/build"
-APP_DIR="${BUILD_DIR}/Sectr-MAS.app"
+# The bundle must be named Sectr.app: productbuild installs it under this exact
+# name in /Applications. It lives in build/mas/ so it stays apart from the
+# direct-download build.
+APP_DIR="${BUILD_DIR}/mas/Sectr.app"
 VERSION="${VERSION:-1.0.0}"
-BUILD_NUM="${BUILD_NUM:-1}"
+BUILD_NUM="${BUILD_NUM:-3}"
 PKG_PATH="${BUILD_DIR}/Sectr-${VERSION}-MAS.pkg"
 PROFILES_DIR="$HOME/Library/MobileDevice/Provisioning Profiles"
 if [[ -n "${MAS_PROVISIONING_PROFILE:-}" ]]; then
@@ -38,7 +41,7 @@ xcodebuild \
   CURRENT_PROJECT_VERSION="${BUILD_NUM}" \
   build
 
-mkdir -p "${BUILD_DIR}"
+mkdir -p "$(dirname "${APP_DIR}")"
 rm -rf "${APP_DIR}"
 cp -R "${DERIVED_DATA}/Build/Products/Release-appstore/Sectr.app" "${APP_DIR}"
 
