@@ -819,15 +819,41 @@ public final class AppModel {
             ollamaModels = []
             return
         }
+        // Generation tag: only the newest refresh may publish, so a slow older walk can't
+        // overwrite newer results.
+        devBloatGeneration &+= 1
+        let generation = devBloatGeneration
         Task.detached(priority: .utility) { [weak self] in
+            let bloatStart = ContinuousClock.now
             let findings = DevBloatScanner.scan(overlay: overlay)
+            SectrLog.devBloat.info("Dev & AI Bloat refresh #\(generation, privacy: .public): \(findings.count, privacy: .public) findings in \(SectrLog.elapsedMs(since: bloatStart), privacy: .public) ms")
             let hasOllama = findings.contains { $0.ruleName == "Ollama Local Models" }
             let models = hasOllama ? await DevBloatScanner.fetchOllamaModels() : []
             await MainActor.run { [weak self] in
-                self?.devBloatFindings = findings
-                self?.ollamaModels = models
+                guard let self, self.devBloatGeneration == generation else { return }
+                self.devBloatFindings = Self.stableMerge(old: self.devBloatFindings, new: findings)
+                self.ollamaModels = models
             }
         }
+    }
+
+    /// Keeps rows that were already on screen in the same order (so nothing moves under the
+    /// pointer) and appends new findings, largest first. Sizes still update in place.
+    nonisolated static func stableMerge(old: [DevBloatFinding], new: [DevBloatFinding]) -> [DevBloatFinding] {
+        guard !old.isEmpty else { return new }
+        let newByID = Dictionary(new.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var result: [DevBloatFinding] = []
+        result.reserveCapacity(new.count)
+        var seen = Set<String>()
+        for item in old {
+            if let updated = newByID[item.id] {
+                result.append(updated)
+                seen.insert(item.id)
+            }
+        }
+        let added = new.filter { !seen.contains($0.id) }.sorted { $0.allocatedSize > $1.allocatedSize }
+        result.append(contentsOf: added)
+        return result
     }
 
     public func isInReviewList(_ diskPath: String) -> Bool {
@@ -839,7 +865,7 @@ public final class AppModel {
             !$0.excludedByDefault && $0.safetyTier == .safeCache && $0.action == .trash
         }
         for item in safeItems {
-            addToReviewList(item.ref)
+            addToReviewList(diskPath: item.diskPath)
         }
     }
 

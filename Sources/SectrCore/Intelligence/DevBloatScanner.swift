@@ -452,7 +452,9 @@ public enum DevBloatScanner {
             return DevBloatFinding(
                 ref: ref, name: name, displayPath: displayPath, diskPath: diskPath,
                 allocatedSize: size, modTime: modTime,
-                category: .localAI, safetyTier: .safeCache,
+                // Caution, not Safe Cache: deleting these means re-downloading gigabytes of model
+                // weights, so they must never be swept up by "Stage All Safe Caches".
+                category: .localAI, safetyTier: .caution,
                 ruleName: "ML Model Weights Cache (\(name))",
                 action: .trash
             )
