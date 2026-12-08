@@ -12,16 +12,16 @@ _6 Dec 2026 · branch `feature/phase-2-snapshot-swap` against `develop` (4 commi
 | 2 | Medium | Hard links and APFS clones are counted at full size after a refresh | Reviewer only · **Fixed** |
 | 3 | Medium | Put Back can insert the same item twice | Verified · **Fixed** |
 | 4 | Medium | Every Move to Trash fully rescans `~/.Trash` | Verified · **Fixed** |
-| 5 | Low | Sidebar rows recompute "Changed since scan" expensively on every render | Reviewer only |
-| 6 | Low | The name buffer only grows, and offsets break past 4 GiB | Reviewer only |
-| 7 | Low | A "changed" mark on the scan root can never be cleared | Verified |
-| 8 | Low | An update dropped by a newer full scan still changes marks and messages | Verified |
-| 9 | Low | Cloud audit references go stale after each swap (feature flag off) | Reviewer only |
+| 5 | Low | Sidebar rows recompute "Changed since scan" expensively on every render | Reviewer only · **Fixed** |
+| 6 | Low | The name buffer only grows, and offsets break past 4 GiB | Reviewer only · **Fixed** |
+| 7 | Low | A "changed" mark on the scan root can never be cleared | Verified · **Fixed** |
+| 8 | Low | An update dropped by a newer full scan still changes marks and messages | Verified · **Fixed** |
+| 9 | Low | Cloud audit references go stale after each swap (feature flag off) | Reviewer only · **Fixed** |
 | 10 | Low | Refresh matches entries by decoded `String`, not raw name bytes | Reviewer only · **Fixed** (with #1) |
 
 ## Fixes
 
-On `feature/phase-2-snapshot-swap`, after this review. `swift test`: 45 tests pass; both app schemes build. Not yet tried in the running app.
+On `feature/phase-2-snapshot-swap`, after this review: #1–#4 and #10 in `520b14c`, #5–#9 in the commit after it. `swift test`: 49 tests pass; both app schemes build. Not yet tried in the running app.
 
 - **#1:**
   - The scan now records mount points (`NodeFlags.isMountPoint`).
@@ -40,8 +40,24 @@ On `feature/phase-2-snapshot-swap`, after this review. `swift test`: 45 tests pa
   - Move to Trash and Put Back now move the subtree inside the tree (`TreeRefresher.moveEdits`, `DiskSnapshot.subtree(at:rootName:)`), with no rescan of `~/.Trash`.
   - When the source isn't in the tree, the destination's folder gets one budgeted one-level refresh.
 - **#10:** one-level refresh matches entries and rebuilds names from raw bytes.
+- **#5:**
+  - Marked paths and all their parent folders are kept as sets, updated when the marks change.
+  - `isStale` is now one path build plus two set lookups per row, and `hasStaleChanges` adds a walk up the path's parent folders.
+- **#6:**
+  - The splicer copies each live node's name, so names of removed or replaced entries no longer accumulate.
+  - Offsets use a trapping `UInt32(_:)` instead of wrapping silently.
+  - Release benchmark: about 70 ms for 5M entries (was about 50 ms).
+- **#7:**
+  - Coarse marks use `DiskSnapshot.topLevelPath`, which returns the top-level folder even when it's new, so a change inside a new folder no longer marks the scan root.
+  - When the root itself is marked (a change directly in it, or a recursive change at the root), the notice offers Rescan at every level.
+- **#8:**
+  - A queued update returns a `TreeUpdatePlan`. Its marks, cleared marks and message apply only if the tree it was computed against is still on screen.
+  - `ReviewItem.allocatedSize` is refreshed after each swap.
+- **#9:**
+  - A tree swap no longer replaces `lastLocalSnapshot`, so the audit's node indices stay valid.
+  - A new local scan clears the old audit report.
 
-Tests added: duplicate-name inserts; refreshes refusing mount-point, unreadable and dataless folders; a new folder over the budget; hard-link and clone sizes; Trash and Put Back moves; Put Back into recreated folders matching a fresh scan.
+Tests added: only live names after repeated splices; top-level marks for new folders; insert into an empty folder and replace at the root; file ↔ folder type changes; duplicate-name inserts; refreshes refusing mount-point, unreadable and dataless folders; a new folder over the budget; hard-link and clone sizes; Trash and Put Back moves; Put Back into recreated folders matching a fresh scan.
 
 ## High
 

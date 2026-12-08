@@ -164,6 +164,31 @@ extension DiskSnapshot {
         return nil
     }
 
+    /// Path of the top-level entry (a child of the scan root) that contains `path`, whether or not
+    /// it's in the tree yet; the root's own path for the root; `nil` outside the scan. Used to
+    /// mark changes coarsely without ever marking the root for a change inside a new folder.
+    public func topLevelPath(forDiskPath path: String) -> String? {
+        guard nodeCount > 0 else { return nil }
+        let root = metadata.scanRootPath
+        var candidates = [path]
+        if path.hasPrefix("/System/Volumes/Data/") {
+            candidates.append(String(path.dropFirst("/System/Volumes/Data".count)))
+        } else if let strip = metadata.stripDisplayPrefix, !strip.isEmpty {
+            candidates.append(strip + path)
+        }
+        let prefix = root == "/" ? "/" : root + "/"
+        for candidate in candidates {
+            if candidate == root { return root }
+            guard candidate.hasPrefix(prefix),
+                  let first = candidate.dropFirst(prefix.count).split(separator: "/").first.map(String.init) else { continue }
+            if let child = findChild(named: first, in: 0), !node(at: child).isVirtual {
+                return fullDiskPath(for: child)
+            }
+            return prefix + first
+        }
+        return nil
+    }
+
     /// Indices of `index` and its ancestors up to the root, innermost first.
     public func ancestorChain(of index: Int32) -> [Int32] {
         var chain: [Int32] = []

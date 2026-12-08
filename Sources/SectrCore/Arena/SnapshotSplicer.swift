@@ -137,16 +137,6 @@ public enum SnapshotSplicer {
             }
         }
 
-        // Names: the base buffer is reused as is; each sub's buffer is appended after it.
-        var names: [UInt8] = []
-        names.reserveCapacity(base.names.count + subs.reduce(0) { $0 + $1.names.count })
-        base.names.withUnsafeBufferPointer { names.append(contentsOf: $0) }
-        var nameBase: [UInt32] = [0]
-        for sub in subs {
-            nameBase.append(UInt32(clamping: names.count))
-            sub.names.withUnsafeBufferPointer { names.append(contentsOf: $0) }
-        }
-
         func source(_ k: Int) -> DiskSnapshot { k == 0 ? base : subs[k - 1] }
 
         func applied(_ node: FileNode, _ d: Delta?) -> FileNode {
@@ -158,13 +148,20 @@ public enum SnapshotSplicer {
             return n
         }
 
+        // Names are copied per live node, so removed or replaced names never accumulate.
+        // `UInt32(_:)` traps rather than silently wrapping past 4 GiB of names.
+        var names: [UInt8] = []
+        names.reserveCapacity(base.names.count)
         var out = ContiguousArray<FileNode>()
         out.reserveCapacity(count + subs.reduce(0) { $0 + $1.nodeCount })
 
         var root = applied(base.node(at: 0), deltas[0])
+        let rootName = base.nameBytes(at: 0)
         root.parentIdx = -1
         root.firstChildIdx = -1
         root.childCount = 0
+        root.nameOffset = 0
+        names.append(contentsOf: rootName)
         out.append(root)
 
         struct Item {
@@ -180,18 +177,7 @@ public enum SnapshotSplicer {
             let source: Int
             let index: Int32
             let node: FileNode
-        }
-
-        func compareNames(_ a: FileNode, _ b: FileNode) -> Bool {
-            names.withUnsafeBufferPointer { buf in
-                let aLen = Int(a.nameLength), bLen = Int(b.nameLength)
-                let aStart = Int(a.nameOffset), bStart = Int(b.nameOffset)
-                for k in 0 ..< min(aLen, bLen) {
-                    let x = buf[aStart + k], y = buf[bStart + k]
-                    if x != y { return x < y }
-                }
-                return aLen < bLen
-            }
+            let name: [UInt8]
         }
 
         while head < queue.count {
@@ -203,21 +189,24 @@ public enum SnapshotSplicer {
                 let src = source(item.source)
                 let range = src.childIndices(of: item.index)
                 guard !range.isEmpty else { continue }
-                let shift = nameBase[item.source]
                 out[Int(item.newIndex)].firstChildIdx = Int32(out.count)
                 out[Int(item.newIndex)].childCount = Int32(range.count)
                 src.nodes.withUnsafeBufferPointer { buf in
-                    for c in range {
-                        var n = buf[Int(c)]
-                        let hasKids = n.childCount > 0
-                        n.nameOffset &+= shift
-                        n.parentIdx = item.newIndex
-                        n.firstChildIdx = -1
-                        n.childCount = 0
-                        let newIndex = Int32(out.count)
-                        out.append(n)
-                        if hasKids {
-                            queue.append(Item(source: item.source, index: c, newIndex: newIndex))
+                    src.names.withUnsafeBufferPointer { nameBuf in
+                        for c in range {
+                            var n = buf[Int(c)]
+                            let hasKids = n.childCount > 0
+                            let start = Int(n.nameOffset)
+                            n.nameOffset = UInt32(names.count)
+                            names.append(contentsOf: UnsafeBufferPointer(rebasing: nameBuf[start ..< start + Int(n.nameLength)]))
+                            n.parentIdx = item.newIndex
+                            n.firstChildIdx = -1
+                            n.childCount = 0
+                            let newIndex = Int32(out.count)
+                            out.append(n)
+                            if hasKids {
+                                queue.append(Item(source: item.source, index: c, newIndex: newIndex))
+                            }
                         }
                     }
                 }
@@ -228,23 +217,19 @@ public enum SnapshotSplicer {
             var kids: [Kid] = []
             for c in base.childIndices(of: item.index) where !removed.contains(c) {
                 if let k = replaced[c] {
-                    var n = subs[k - 1].node(at: 0)
-                    n.nameOffset &+= nameBase[k]
-                    kids.append(Kid(source: k, index: 0, node: n))
+                    kids.append(Kid(source: k, index: 0, node: subs[k - 1].node(at: 0), name: subs[k - 1].nameBytes(at: 0)))
                 } else {
-                    kids.append(Kid(source: 0, index: c, node: applied(base.node(at: c), deltas[c])))
+                    kids.append(Kid(source: 0, index: c, node: applied(base.node(at: c), deltas[c]), name: base.nameBytes(at: c)))
                 }
             }
             for k in inserts[item.index] ?? [] {
-                var n = subs[k - 1].node(at: 0)
-                n.nameOffset &+= nameBase[k]
-                kids.append(Kid(source: k, index: 0, node: n))
+                kids.append(Kid(source: k, index: 0, node: subs[k - 1].node(at: 0), name: subs[k - 1].nameBytes(at: 0)))
             }
             kids.sort { a, b in
                 if a.node.allocatedSize != b.node.allocatedSize {
                     return a.node.allocatedSize > b.node.allocatedSize
                 }
-                return compareNames(a.node, b.node)
+                return a.name.lexicographicallyPrecedes(b.name)
             }
             guard !kids.isEmpty else { continue }
 
@@ -254,6 +239,9 @@ public enum SnapshotSplicer {
                 var n = kid.node
                 let hasKids = source(kid.source).node(at: kid.index).childCount > 0
                     || (kid.source == 0 && inserts[kid.index] != nil)
+                n.nameOffset = UInt32(names.count)
+                n.nameLength = UInt16(clamping: kid.name.count)
+                names.append(contentsOf: kid.name)
                 n.parentIdx = item.newIndex
                 n.firstChildIdx = -1
                 n.childCount = 0

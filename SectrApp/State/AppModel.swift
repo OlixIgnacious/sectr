@@ -39,7 +39,8 @@ public struct ReviewItem: Identifiable, Hashable, Sendable {
     public let name: String
     public let diskPath: String
     public let displayPath: String
-    public let allocatedSize: UInt64
+    /// Updated after each tree swap, so the Trash confirmation shows current sizes.
+    public var allocatedSize: UInt64
     public let isDataless: Bool
 
     public init(
@@ -144,7 +145,11 @@ public final class AppModel {
     private var isFSEventUpdateQueued = false
     /// Folders (disk paths) that changed since the scan and weren't refreshed automatically.
     /// The sidebar shows them as "Changed since scan".
-    public private(set) var stalePaths: Set<String> = []
+    public private(set) var stalePaths: Set<String> = [] {
+        didSet { staleAncestors = Self.ancestorPaths(of: stalePaths) }
+    }
+    /// Every parent folder of a marked path, so a sidebar row's check is a set lookup.
+    @ObservationIgnored private var staleAncestors: Set<String> = []
     /// The watcher runs only while the main window is open.
     private var isMainWindowVisible = false
     /// Newest FSEvents ID already reflected in (or marked on) the tree; the watcher resumes here.
@@ -477,6 +482,8 @@ public final class AppModel {
     private func installSnapshot(_ snapshot: DiskSnapshot) {
         if snapshot.metadata.scanRootPath.hasPrefix("/") && !snapshot.metadata.isSummary {
             self.lastLocalSnapshot = snapshot
+            // The audit report holds node indices into the previous local snapshot.
+            self.crossAuditReport = nil
         }
         fsWatcher?.stop()
         fsWatcher = nil
@@ -674,10 +681,8 @@ public final class AppModel {
             // Move the trashed subtrees into ~/.Trash inside the tree (no rescan), or just drop
             // them when the Trash isn't part of the scan.
             let moves = result.trashedItems.map { (from: $0.originalPath, to: $0.trashedURL.path) }
-            enqueueTreeUpdate("Move to Trash", refreshDevBloatNow: true) { [weak self] base in
-                let plan = await TreeRefresher.moveEdits(in: base, moves: moves)
-                self?.markStale(plan.tooLarge)
-                return plan.edits
+            enqueueTreeUpdate("Move to Trash", refreshDevBloatNow: true) { base in
+                TreeUpdatePlan(await TreeRefresher.moveEdits(in: base, moves: moves))
             }
         }
     }
@@ -693,10 +698,8 @@ public final class AppModel {
             // Refresh the folders the items went back to, and ~/.Trash, so sizes and
             // Dev & AI Bloat include the restored items again.
             let moves = result.restoredItems.map { (from: $0.trashedURL.path, to: $0.originalPath) }
-            enqueueTreeUpdate("Put Back", refreshDevBloatNow: true) { [weak self] base in
-                let plan = await TreeRefresher.moveEdits(in: base, moves: moves)
-                self?.markStale(plan.tooLarge)
-                return plan.edits
+            enqueueTreeUpdate("Put Back", refreshDevBloatNow: true) { base in
+                TreeUpdatePlan(await TreeRefresher.moveEdits(in: base, moves: moves))
             }
             if result.failed.isEmpty {
                 lastActionMessage = "Put back \(result.restored.count) item(s)."
@@ -714,11 +717,9 @@ public final class AppModel {
             try FileActions.evictLocalCopy(path: path)
             lastActionMessage = "Requested iCloud eviction for \(tree.name(of: ref))."
             let parentPath = (path as NSString).deletingLastPathComponent
-            enqueueTreeUpdate("Evict local copy", refreshDevBloatNow: false) { [weak self] base in
-                guard let idx = base.resolveIndex(forDiskPath: parentPath) else { return [] }
-                let refresh = await TreeRefresher.oneLevelEdits(in: base, directory: idx)
-                self?.markStale(refresh.tooLarge)
-                return refresh.edits
+            enqueueTreeUpdate("Evict local copy", refreshDevBloatNow: false) { base in
+                guard let idx = base.resolveIndex(forDiskPath: parentPath) else { return TreeUpdatePlan() }
+                return TreeUpdatePlan(await TreeRefresher.oneLevelEdits(in: base, directory: idx))
             }
         } catch {
             lastActionMessage = "Could not evict item: \(error.localizedDescription)"
@@ -727,40 +728,75 @@ public final class AppModel {
 
     // MARK: - Tree updates (immutable snapshot swapping)
 
-    /// Queues a change to the tree on screen. Updates run one at a time: `makeEdits` computes
+    /// What a queued tree update changes. Everything besides `edits` is applied only when the
+    /// tree it was computed against is still on screen, so a newer full scan never inherits
+    /// marks or messages from an older tree.
+    struct TreeUpdatePlan {
+        var edits: [SnapshotSplicer.Edit] = []
+        var markStale: [String] = []
+        var clearStaleInside: String?
+        /// Replaces `lastActionMessage` when `updatesMessage` is true.
+        var message: String?
+        var updatesMessage = false
+
+        init(edits: [SnapshotSplicer.Edit] = []) {
+            self.edits = edits
+        }
+
+        init(_ refresh: TreeRefresher.RefreshResult) {
+            self.edits = refresh.edits
+            self.markStale = refresh.tooLarge
+        }
+    }
+
+    /// Queues a change to the tree on screen. Updates run one at a time: `makePlan` computes
     /// splice edits against the current snapshot (scanning off the main actor), the splice runs
     /// detached, and the result is swapped in, unless a full scan replaced the tree meanwhile.
     private func enqueueTreeUpdate(
         _ label: String,
         refreshDevBloatNow: Bool,
-        makeEdits: @escaping @MainActor (DiskSnapshot) async -> [SnapshotSplicer.Edit]
+        makePlan: @escaping @MainActor (DiskSnapshot) async -> TreeUpdatePlan
     ) {
         let previous = treeUpdateTail
         treeUpdateTail = Task { [weak self] in
             await previous?.value
-            await self?.runTreeUpdate(label, refreshDevBloatNow: refreshDevBloatNow, makeEdits: makeEdits)
+            await self?.runTreeUpdate(label, refreshDevBloatNow: refreshDevBloatNow, makePlan: makePlan)
         }
     }
 
     private func runTreeUpdate(
         _ label: String,
         refreshDevBloatNow: Bool,
-        makeEdits: @MainActor (DiskSnapshot) async -> [SnapshotSplicer.Edit]
+        makePlan: @MainActor (DiskSnapshot) async -> TreeUpdatePlan
     ) async {
         guard let base = tree?.snapshot else { return }
         let start = ContinuousClock.now
-        let edits = await makeEdits(base)
-        guard !edits.isEmpty else { return }
-        let spliced = await Task.detached(priority: .userInitiated) {
-            SnapshotSplicer.apply(edits, to: base)
-        }.value
+        let plan = await makePlan(base)
         guard tree?.arenaID == base.arenaID else {
             SectrLog.tree.info("\(label, privacy: .public): dropped, the tree was replaced meanwhile")
             return
         }
-        guard spliced.arenaID != base.arenaID else { return }
-        swapTree(spliced, refreshDevBloatNow: refreshDevBloatNow)
-        SectrLog.tree.info("\(label, privacy: .public): \(edits.count, privacy: .public) edit(s), \(spliced.nodeCount, privacy: .public) entries, \(SectrLog.elapsedMs(since: start), privacy: .public) ms")
+        if !plan.edits.isEmpty {
+            let edits = plan.edits
+            let spliced = await Task.detached(priority: .userInitiated) {
+                SnapshotSplicer.apply(edits, to: base)
+            }.value
+            guard tree?.arenaID == base.arenaID else {
+                SectrLog.tree.info("\(label, privacy: .public): dropped, the tree was replaced meanwhile")
+                return
+            }
+            if spliced.arenaID != base.arenaID {
+                swapTree(spliced, refreshDevBloatNow: refreshDevBloatNow)
+                SectrLog.tree.info("\(label, privacy: .public): \(edits.count, privacy: .public) edit(s), \(spliced.nodeCount, privacy: .public) entries, \(SectrLog.elapsedMs(since: start), privacy: .public) ms")
+            }
+        }
+        if let path = plan.clearStaleInside {
+            clearStale(inside: path)
+        }
+        markStale(plan.markStale)
+        if plan.updatesMessage {
+            lastActionMessage = plan.message
+        }
     }
 
     /// Installs an updated snapshot of the same scan and carries navigation, selection, the
@@ -772,9 +808,8 @@ public final class AppModel {
 
         let newTree = FileTree(snapshot: snapshot)
         tree = newTree
-        if snapshot.metadata.scanRootPath.hasPrefix("/") {
-            lastLocalSnapshot = snapshot
-        }
+        // `lastLocalSnapshot` stays the scanned snapshot: the cross-location audit holds node
+        // indices into it, which a swapped tree would invalidate.
 
         let zoom = zoomPath
             .flatMap { snapshot.nearestExistingIndex(forDiskPath: $0) }
@@ -786,6 +821,7 @@ public final class AppModel {
         for i in reviewItems.indices {
             if let ref = newTree.resolveRef(forDiskPath: reviewItems[i].diskPath) {
                 reviewItems[i].ref = ref
+                reviewItems[i].allocatedSize = newTree.allocatedSize(of: ref)
             }
         }
         if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -845,8 +881,7 @@ public final class AppModel {
         // A summary has no files to refresh, and a huge batch would mean minutes of rescanning:
         // mark the top-level folders that changed instead.
         if tree.metadata.isSummary || paths.count > Self.autoRefreshBatchLimit {
-            markStale(paths.compactMap { tree.snapshot.topLevelIndex(forDiskPath: $0) }
-                .map { tree.snapshot.fullDiskPath(for: $0) })
+            markStale(paths.compactMap { tree.snapshot.topLevelPath(forDiskPath: $0) })
             return
         }
 
@@ -856,18 +891,16 @@ public final class AppModel {
         guard !isFSEventUpdateQueued else { return }
         isFSEventUpdateQueued = true
         enqueueTreeUpdate("FSEvents refresh", refreshDevBloatNow: false) { [weak self] base in
-            guard let self else { return [] }
+            guard let self else { return TreeUpdatePlan() }
             self.isFSEventUpdateQueued = false
             let changed = self.pendingChangedDirs
             let recursive = self.pendingRecursiveDirs
             self.pendingChangedDirs.removeAll()
             self.pendingRecursiveDirs.removeAll()
-            let result = await TreeRefresher.fsEventEdits(
+            return TreeUpdatePlan(await TreeRefresher.fsEventEdits(
                 in: base, changed: changed, recursive: recursive,
                 descendantLimit: Self.autoRefreshDescendantLimit
-            )
-            self.markStale(result.tooLarge)
-            return result.edits
+            ))
         }
     }
 
@@ -875,8 +908,7 @@ public final class AppModel {
         var updated = stalePaths
         updated.formUnion(paths)
         if updated.count > Self.maxStalePaths, let snapshot = tree?.snapshot {
-            updated = Set(updated.compactMap { snapshot.topLevelIndex(forDiskPath: $0) }
-                .map { snapshot.fullDiskPath(for: $0) })
+            updated = Set(updated.compactMap { snapshot.topLevelPath(forDiskPath: $0) })
         }
         if updated != stalePaths {
             stalePaths = updated
@@ -889,10 +921,11 @@ public final class AppModel {
     }
 
     /// `true` when `ref`, or a folder inside it, changed since the scan and wasn't refreshed.
+    /// Constant time per row: marked paths and all their parent folders are precomputed.
     public func isStale(_ ref: NodeRef) -> Bool {
         guard !stalePaths.isEmpty, let tree else { return false }
         let path = tree.fullDiskPath(for: ref)
-        return stalePaths.contains { $0 == path || Self.isPath($0, inside: path) }
+        return stalePaths.contains(path) || staleAncestors.contains(path)
     }
 
     /// `true` when something at or around `ref` changed: inside it, or one of its ancestors
@@ -900,7 +933,26 @@ public final class AppModel {
     public func hasStaleChanges(around ref: NodeRef) -> Bool {
         guard !stalePaths.isEmpty, let tree else { return false }
         let path = tree.fullDiskPath(for: ref)
-        return stalePaths.contains { $0 == path || Self.isPath($0, inside: path) || Self.isPath(path, inside: $0) }
+        if stalePaths.contains(path) || staleAncestors.contains(path) { return true }
+        return Self.ancestorPaths(of: [path]).contains { stalePaths.contains($0) }
+    }
+
+    /// `true` when the scan root itself is marked: the change could be anywhere, so only a
+    /// rescan clears it.
+    public var isScanRootStale: Bool {
+        guard let root = tree?.metadata.scanRootPath else { return false }
+        return stalePaths.contains(root)
+    }
+
+    nonisolated static func ancestorPaths(of paths: Set<String>) -> Set<String> {
+        var out = Set<String>()
+        for path in paths {
+            var cursor = (path as NSString).deletingLastPathComponent
+            while !cursor.isEmpty, out.insert(cursor).inserted, cursor != "/" {
+                cursor = (cursor as NSString).deletingLastPathComponent
+            }
+        }
+        return out
     }
 
     /// Rescans one folder and swaps it into the tree. Refreshing the scan root is a full rescan.
@@ -916,21 +968,19 @@ public final class AppModel {
         let path = tree.fullDiskPath(for: ref)
         lastActionMessage = "Refreshing \(tree.name(of: ref))…"
         let name = tree.name(of: ref)
-        enqueueTreeUpdate("Refresh \(path)", refreshDevBloatNow: true) { [weak self] base in
+        enqueueTreeUpdate("Refresh \(path)", refreshDevBloatNow: true) { base in
             // An explicit refresh has no size limit.
-            let edit: SnapshotSplicer.Edit?
+            var plan = TreeUpdatePlan()
+            plan.updatesMessage = true
             if let idx = base.resolveIndex(forDiskPath: path) {
-                edit = await TreeRefresher.subtreeEdit(in: base, at: idx).edits.first
+                plan.edits = await TreeRefresher.subtreeEdit(in: base, at: idx).edits
+            }
+            if plan.edits.isEmpty {
+                plan.message = "Couldn't refresh \(name). Rescan to update it."
             } else {
-                edit = nil
+                plan.clearStaleInside = path
             }
-            guard let edit else {
-                self?.lastActionMessage = "Couldn't refresh \(name). Rescan to update it."
-                return []
-            }
-            self?.clearStale(inside: path)
-            self?.lastActionMessage = nil
-            return [edit]
+            return plan
         }
     }
 

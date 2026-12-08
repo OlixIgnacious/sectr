@@ -441,4 +441,72 @@ struct FileTreeTests {
         #expect(refreshed.childIndices(of: 0).count == 1)
         #expect(refreshed.childIndices(of: a).count == 2)
     }
+
+    // MARK: - Review fixes (docs/PHASE2-REVIEW.md #5-#10) and test gaps
+
+    @Test("Splicing keeps only live names, so the name buffer never grows from dead entries")
+    func nameBufferHoldsOnlyLiveNames() throws {
+        var snap = sampleSnapshot()
+        for _ in 0 ..< 5 {
+            let work = try #require(snap.resolveIndex(forDiskPath: "/tmp/tree/work"))
+            snap = SnapshotSplicer.apply([.replace(index: work, with: subtree("work", files: [("a-long-file-name.bin", 10)]))], to: snap)
+            expectWellFormed(snap)
+            let live = (0 ..< Int32(snap.nodeCount)).reduce(0) { $0 + Int(snap.node(at: $1).nameLength) }
+            #expect(snap.names.count == live)
+        }
+        #expect(FileTree(snapshot: snap).resolveRef(forDiskPath: "/tmp/tree/work/a-long-file-name.bin") != nil)
+    }
+
+    @Test("Coarse marks go on the top-level folder, never on the root for a new folder")
+    func topLevelPathsForMarks() {
+        let base = sampleSnapshot()
+        #expect(base.topLevelPath(forDiskPath: "/tmp/tree/work/large") == "/tmp/tree/work")
+        #expect(base.topLevelPath(forDiskPath: "/tmp/tree/brand-new/deep/file") == "/tmp/tree/brand-new")
+        #expect(base.topLevelPath(forDiskPath: "/tmp/tree") == "/tmp/tree")
+        #expect(base.topLevelPath(forDiskPath: "/elsewhere/x") == nil)
+    }
+
+    @Test("Splicer: insert into an empty folder, and replace at the root")
+    func insertIntoEmptyFolderAndReplaceRoot() throws {
+        let base = sampleSnapshot()
+        let trash = try #require(base.resolveIndex(forDiskPath: "/tmp/tree/.Trash"))
+        #expect(base.childIndices(of: trash).isEmpty)
+        let inserted = SnapshotSplicer.apply([.insert(parent: trash, subtree("box", files: [("z", 300)]))], to: base)
+        expectWellFormed(inserted)
+        #expect(inserted.resolveIndex(forDiskPath: "/tmp/tree/.Trash/box/z") != nil)
+        #expect(inserted.node(at: 0).allocatedSize == 15_300)
+
+        let replacement = subtree("tree", files: [("only", 42)])
+        let replaced = SnapshotSplicer.apply([.replace(index: 0, with: replacement), .remove(index: trash)], to: base)
+        expectWellFormed(replaced)
+        #expect(replaced.metadata.scanRootPath == "/tmp/tree")
+        #expect(replaced.node(at: 0).allocatedSize == 42)
+    }
+
+    @Test("One-level refresh handles a file turning into a folder and back")
+    func oneLevelRefreshTypeChanges() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("sectr-type-\(UUID().uuidString)").resolvingSymlinksInPath()
+        try fm.createDirectory(at: root.appendingPathComponent("was-folder"), withIntermediateDirectories: true)
+        try Data(repeating: 1, count: 4_096).write(to: root.appendingPathComponent("was-folder/inner"))
+        try Data(repeating: 2, count: 4_096).write(to: root.appendingPathComponent("was-file"))
+        defer { try? fm.removeItem(at: root) }
+        let scanner = LocalAPFSScanner()
+        let base = try await scanner.scan(target: .folder(root))
+
+        try fm.removeItem(at: root.appendingPathComponent("was-folder"))
+        try Data(repeating: 3, count: 2_048).write(to: root.appendingPathComponent("was-folder"))
+        try fm.removeItem(at: root.appendingPathComponent("was-file"))
+        try fm.createDirectory(at: root.appendingPathComponent("was-file"), withIntermediateDirectories: true)
+        try Data(repeating: 4, count: 8_192).write(to: root.appendingPathComponent("was-file/now-inside"))
+
+        let result = await TreeRefresher.oneLevelEdits(in: base, directory: 0, scanner: scanner)
+        let refreshed = SnapshotSplicer.apply(result.edits, to: base)
+        expectWellFormed(refreshed)
+        #expect(fileMap(refreshed) == fileMap(try await scanner.scan(target: .folder(root))))
+        let folder = try #require(refreshed.resolveIndex(forDiskPath: root.path + "/was-file"))
+        #expect(refreshed.node(at: folder).isDirectory)
+        let file = try #require(refreshed.resolveIndex(forDiskPath: root.path + "/was-folder"))
+        #expect(!refreshed.node(at: file).isDirectory)
+    }
 }

@@ -43,7 +43,8 @@ public struct SidebarListView: View {
                  : "Some folders here changed since the scan.")
                 .font(.caption)
             Spacer()
-            if model.isShowingSummary || zoomRoot == tree.rootRef {
+            // A change marked on the scan root could be anywhere: only a rescan clears it.
+            if model.isShowingSummary || zoomRoot == tree.rootRef || model.isScanRootStale {
                 Button(model.rescanTitle) { model.rescan() }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
