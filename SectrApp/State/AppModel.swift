@@ -671,16 +671,13 @@ public final class AppModel {
             devBloatFindings.removeAll { trashedSet.contains($0.diskPath) }
             lastActionMessage = result.advisoryMessage
 
-            // Drop the trashed items from the tree and pick them up in ~/.Trash.
-            let removedPaths = Array(trashedSet)
-            enqueueTreeUpdate("Move to Trash", refreshDevBloatNow: true) { base in
-                var edits: [SnapshotSplicer.Edit] = removedPaths.compactMap { path in
-                    base.resolveIndex(forDiskPath: path).map { .remove(index: $0) }
-                }
-                if let trash = await Self.trashRefreshEdit(in: base) {
-                    edits.append(trash)
-                }
-                return edits
+            // Move the trashed subtrees into ~/.Trash inside the tree (no rescan), or just drop
+            // them when the Trash isn't part of the scan.
+            let moves = result.trashedItems.map { (from: $0.originalPath, to: $0.trashedURL.path) }
+            enqueueTreeUpdate("Move to Trash", refreshDevBloatNow: true) { [weak self] base in
+                let plan = await TreeRefresher.moveEdits(in: base, moves: moves)
+                self?.markStale(plan.tooLarge)
+                return plan.edits
             }
         }
     }
@@ -695,18 +692,11 @@ public final class AppModel {
             SectrLog.trash.info("Put back \(result.restored.count, privacy: .public) item(s); \(result.failed.count, privacy: .public) failed")
             // Refresh the folders the items went back to, and ~/.Trash, so sizes and
             // Dev & AI Bloat include the restored items again.
-            let parents = Set(result.restored.map { ($0 as NSString).deletingLastPathComponent })
-            enqueueTreeUpdate("Put Back", refreshDevBloatNow: true) { base in
-                var edits: [SnapshotSplicer.Edit] = []
-                for parent in parents {
-                    if let idx = base.nearestExistingIndex(forDiskPath: parent) {
-                        edits += await TreeRefresher.oneLevelEdits(in: base, directory: idx)
-                    }
-                }
-                if let trash = await Self.trashRefreshEdit(in: base) {
-                    edits.append(trash)
-                }
-                return edits
+            let moves = result.restoredItems.map { (from: $0.trashedURL.path, to: $0.originalPath) }
+            enqueueTreeUpdate("Put Back", refreshDevBloatNow: true) { [weak self] base in
+                let plan = await TreeRefresher.moveEdits(in: base, moves: moves)
+                self?.markStale(plan.tooLarge)
+                return plan.edits
             }
             if result.failed.isEmpty {
                 lastActionMessage = "Put back \(result.restored.count) item(s)."
@@ -724,9 +714,11 @@ public final class AppModel {
             try FileActions.evictLocalCopy(path: path)
             lastActionMessage = "Requested iCloud eviction for \(tree.name(of: ref))."
             let parentPath = (path as NSString).deletingLastPathComponent
-            enqueueTreeUpdate("Evict local copy", refreshDevBloatNow: false) { base in
+            enqueueTreeUpdate("Evict local copy", refreshDevBloatNow: false) { [weak self] base in
                 guard let idx = base.resolveIndex(forDiskPath: parentPath) else { return [] }
-                return await TreeRefresher.oneLevelEdits(in: base, directory: idx)
+                let refresh = await TreeRefresher.oneLevelEdits(in: base, directory: idx)
+                self?.markStale(refresh.tooLarge)
+                return refresh.edits
             }
         } catch {
             lastActionMessage = "Could not evict item: \(error.localizedDescription)"
@@ -805,12 +797,6 @@ public final class AppModel {
         } else {
             scheduleDevBloatRefresh()
         }
-    }
-
-    /// Rescans ~/.Trash when it's part of the tree, so trashed and restored items are counted there.
-    nonisolated static func trashRefreshEdit(in base: DiskSnapshot) async -> SnapshotSplicer.Edit? {
-        guard let idx = base.resolveIndex(forDiskPath: Permissions.realHomeDirectory() + "/.Trash") else { return nil }
-        return await TreeRefresher.subtreeEdit(in: base, at: idx)
     }
 
     // MARK: - FSEvents: refresh small changes, mark the rest "Changed since scan"
@@ -931,9 +917,10 @@ public final class AppModel {
         lastActionMessage = "Refreshing \(tree.name(of: ref))…"
         let name = tree.name(of: ref)
         enqueueTreeUpdate("Refresh \(path)", refreshDevBloatNow: true) { [weak self] base in
+            // An explicit refresh has no size limit.
             let edit: SnapshotSplicer.Edit?
             if let idx = base.resolveIndex(forDiskPath: path) {
-                edit = await TreeRefresher.subtreeEdit(in: base, at: idx)
+                edit = await TreeRefresher.subtreeEdit(in: base, at: idx).edits.first
             } else {
                 edit = nil
             }

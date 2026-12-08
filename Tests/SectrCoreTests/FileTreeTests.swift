@@ -189,7 +189,7 @@ struct FileTreeTests {
         try fm.createDirectory(at: newDir, withIntermediateDirectories: true)
         try Data(repeating: 0x33, count: 16_384).write(to: newDir.appendingPathComponent("sub.bin"))
 
-        let edits = await TreeRefresher.oneLevelEdits(in: base, directory: 0, scanner: scanner)
+        let edits = await TreeRefresher.oneLevelEdits(in: base, directory: 0, scanner: scanner).edits
         let refreshed = SnapshotSplicer.apply(edits, to: base)
         expectWellFormed(refreshed)
 
@@ -222,7 +222,7 @@ struct FileTreeTests {
         let gone = try #require(base.resolveIndex(forDiskPath: root.path + "/gone"))
         var edits: [SnapshotSplicer.Edit] = []
         for idx in [proj, gone] {
-            if let edit = await TreeRefresher.subtreeEdit(in: base, at: idx, scanner: scanner) { edits.append(edit) }
+            edits += await TreeRefresher.subtreeEdit(in: base, at: idx, scanner: scanner).edits
         }
         let refreshed = SnapshotSplicer.apply(edits, to: base)
         expectWellFormed(refreshed)
@@ -278,5 +278,167 @@ struct FileTreeTests {
         #expect(refreshed.resolveIndex(forDiskPath: created.path + "/deep.bin") != nil)
         // `big` was only flagged, so its new file isn't in the tree yet.
         #expect(refreshed.resolveIndex(forDiskPath: big.path + "/more") == nil)
+    }
+
+    // MARK: - Review fixes (docs/PHASE2-REVIEW.md #1-#4)
+
+    @Test("Inserts never duplicate a name under the same parent")
+    func insertsAreDeduplicatedByName() throws {
+        let base = sampleSnapshot()
+        let tree = FileTree(snapshot: base)
+        let work = try #require(tree.resolveRef(forDiskPath: "/tmp/tree/work"))
+        let other = try #require(tree.resolveRef(forDiskPath: "/tmp/tree/work/other"))
+        let spliced = SnapshotSplicer.apply([
+            .insert(parent: work.index, subtree("large", files: [("x", 1)])),   // clashes with an existing child
+            .insert(parent: work.index, subtree("fresh", files: [("a", 500)])),
+            .insert(parent: work.index, subtree("fresh", files: [("a", 500)])), // the same insert twice
+            .remove(index: other.index),
+            .insert(parent: work.index, subtree("other", files: [("b", 700)])) // replaces a removed child's name
+        ], to: base)
+        expectWellFormed(spliced)
+        let after = FileTree(snapshot: spliced)
+        let newWork = try #require(after.resolveRef(forDiskPath: "/tmp/tree/work"))
+        #expect(after.children(of: newWork).map { after.name(of: $0) } == ["large", "other", "fresh"])
+        #expect(after.allocatedSize(of: newWork) == 11_200)
+    }
+
+    @Test("Refreshes never enter mount points, unreadable or iCloud-only folders")
+    func refreshSkipsFoldersTheScanSkipped() async throws {
+        // The folders exist on disk (so nothing is removed as missing); the flags come from the scan.
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("sectr-skip-\(UUID().uuidString)").resolvingSymlinksInPath()
+        for name in ["Volume/a/b", "Documents/x", "Cloud/y"] {
+            try fm.createDirectory(at: root.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        defer { try? fm.removeItem(at: root) }
+        let r = root.path
+        let builder = FileTreeArenaBuilder(rootName: "Root", initialNodeCapacity: 16)
+        var names: [UInt8] = []
+        var flagged: [PendingEntry] = []
+        for (name, flags) in [("Volume", NodeFlags([.isDirectory, .isMountPoint])),
+                              ("Documents", NodeFlags([.isDirectory])),
+                              ("Cloud", NodeFlags([.isDirectory, .isDatalessDir]))] {
+            let bytes = Array(name.utf8)
+            flagged.append(PendingEntry(nameStartInBatch: names.count, nameLength: UInt16(bytes.count),
+                                        allocatedSize: 0, logicalSize: 0, modTime: 0, flags: flags))
+            names += bytes
+        }
+        let (_, dirs) = builder.appendDirectoryBatch(parentIdx: 0, entries: flagged, batchNameBytes: names)
+        builder.recordInaccessible(nodeIdx: dirs[1], path: r + "/Documents")
+        let base = builder.finalize(metadataBase: SnapshotMetadata(
+            rootDisplayPath: r, scanRootPath: r, fdaGranted: false, isFullDataVolume: false
+        )).snapshot
+
+        for name in ["Volume", "Documents", "Cloud"] {
+            let idx = try #require(base.resolveIndex(forDiskPath: r + "/" + name))
+            #expect(!TreeRefresher.canRefreshInside(base.node(at: idx)), "\(name)")
+            #expect(await TreeRefresher.oneLevelEdits(in: base, directory: idx).edits.isEmpty)
+            #expect(await TreeRefresher.subtreeEdit(in: base, at: idx).edits.isEmpty)
+        }
+        let result = await TreeRefresher.fsEventEdits(
+            in: base,
+            changed: [r + "/Volume/a/b", r + "/Documents/x", r + "/Cloud/y"],
+            recursive: [r + "/Volume/a"],
+            descendantLimit: 50_000
+        )
+        #expect(result.edits.isEmpty)
+        #expect(result.tooLarge.isEmpty)
+    }
+
+    @Test("New folders over the entry budget are reported, not scanned")
+    func newFolderOverBudgetIsFlagged() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("sectr-budget-\(UUID().uuidString)").resolvingSymlinksInPath()
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let scanner = LocalAPFSScanner()
+        let base = try await scanner.scan(target: .folder(root))
+
+        let big = root.appendingPathComponent("unzipped")
+        try fm.createDirectory(at: big, withIntermediateDirectories: true)
+        for i in 0 ..< 40 {
+            try Data(repeating: 9, count: 64).write(to: big.appendingPathComponent("f\(i)"))
+        }
+        try Data(repeating: 1, count: 64).write(to: root.appendingPathComponent("small.txt"))
+
+        let result = await TreeRefresher.oneLevelEdits(in: base, directory: 0, scanner: scanner, entryBudget: 5)
+        #expect(result.tooLarge == [big.path])
+        let refreshed = SnapshotSplicer.apply(result.edits, to: base)
+        #expect(refreshed.resolveIndex(forDiskPath: root.path + "/small.txt") != nil)
+        #expect(refreshed.resolveIndex(forDiskPath: big.path) == nil)
+    }
+
+    @Test("Hard links and clones keep the sizes a full scan would give")
+    func refreshedFilesAreAttributed() {
+        var link = PendingEntry(nameStartInBatch: 0, nameLength: 1, allocatedSize: 8_192, logicalSize: 8_000,
+                                modTime: 1, flags: [], fileID: 42, linkCount: 2)
+        // A new hard link shares data counted elsewhere.
+        #expect(TreeRefresher.attributed(link, old: nil).allocatedSize == 0)
+        #expect(TreeRefresher.attributed(link, old: nil).flags.contains(.isHardLinkDup))
+        // The canonical link keeps its size; a duplicate stays a duplicate.
+        let canonical = FileNode(allocatedSize: 8_192, flags: [])
+        let duplicate = FileNode(allocatedSize: 0, flags: [.isHardLinkDup])
+        #expect(TreeRefresher.attributed(link, old: canonical).allocatedSize == 8_192)
+        #expect(TreeRefresher.attributed(link, old: duplicate).allocatedSize == 0)
+        link.linkCount = 1
+        #expect(TreeRefresher.attributed(link, old: duplicate).allocatedSize == 8_192)
+
+        // A new APFS clone (Finder Duplicate) only adds its private blocks.
+        let clone = PendingEntry(nameStartInBatch: 0, nameLength: 1, allocatedSize: 20_000_000, logicalSize: 20_000_000,
+                                 modTime: 1, flags: [], cloneID: 7, privateSize: 4_096)
+        #expect(TreeRefresher.attributed(clone, old: nil).allocatedSize == 4_096)
+        // The original that carried the shared blocks keeps them.
+        #expect(TreeRefresher.attributed(clone, old: FileNode(allocatedSize: 20_000_000)).allocatedSize == 20_000_000)
+    }
+
+    @Test("Trash and Put Back move subtrees inside the tree without rescanning")
+    func moveEditsMoveSubtrees() async throws {
+        let base = sampleSnapshot()
+        // Move to Trash: work/large -> .Trash/large 2
+        let trashed = await TreeRefresher.moveEdits(in: base, moves: [(from: "/tmp/tree/work/large", to: "/tmp/tree/.Trash/large 2")])
+        let afterTrash = SnapshotSplicer.apply(trashed.edits, to: base)
+        expectWellFormed(afterTrash)
+        let t = FileTree(snapshot: afterTrash)
+        #expect(t.resolveRef(forDiskPath: "/tmp/tree/work/large") == nil)
+        let inTrash = try #require(t.resolveRef(forDiskPath: "/tmp/tree/.Trash/large 2"))
+        #expect(t.allocatedSize(of: inTrash) == 10_000)
+        #expect(t.allocatedSize(of: t.rootRef) == 15_000)
+
+        // Put Back: .Trash/large 2 -> work/large
+        let back = await TreeRefresher.moveEdits(in: afterTrash, moves: [(from: "/tmp/tree/.Trash/large 2", to: "/tmp/tree/work/large")])
+        let restored = SnapshotSplicer.apply(back.edits, to: afterTrash)
+        expectWellFormed(restored)
+        #expect(fileMap(restored) == fileMap(base))
+
+        // Trash outside the scan: the item is just dropped.
+        let outside = await TreeRefresher.moveEdits(in: base, moves: [(from: "/tmp/tree/notes.txt", to: "/Users/me/.Trash/notes.txt")])
+        #expect(SnapshotSplicer.apply(outside.edits, to: base).resolveIndex(forDiskPath: "/tmp/tree/notes.txt") == nil)
+    }
+
+    @Test("Put Back into recreated folders refreshes their shared ancestor once")
+    func putBackIntoRecreatedFoldersInsertsOnce() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("sectr-putback-\(UUID().uuidString)").resolvingSymlinksInPath()
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let scanner = LocalAPFSScanner()
+        let base = try await scanner.scan(target: .folder(root))
+
+        // Put Back recreated A/B1 and A/B2; the Trash isn't part of this scan.
+        for name in ["B1", "B2"] {
+            let dir = root.appendingPathComponent("A/\(name)")
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            try Data(repeating: 5, count: 4_096).write(to: dir.appendingPathComponent("item"))
+        }
+        let result = await TreeRefresher.moveEdits(in: base, moves: [
+            (from: "/elsewhere/.Trash/item", to: root.path + "/A/B1/item"),
+            (from: "/elsewhere/.Trash/item 2", to: root.path + "/A/B2/item")
+        ], scanner: scanner)
+        let refreshed = SnapshotSplicer.apply(result.edits, to: base)
+        expectWellFormed(refreshed)
+        #expect(fileMap(refreshed) == fileMap(try await scanner.scan(target: .folder(root))))
+        let a = try #require(refreshed.resolveIndex(forDiskPath: root.path + "/A"))
+        #expect(refreshed.childIndices(of: 0).count == 1)
+        #expect(refreshed.childIndices(of: a).count == 2)
     }
 }

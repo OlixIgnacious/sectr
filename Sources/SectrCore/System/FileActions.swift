@@ -13,7 +13,10 @@ public struct TrashedItem: Sendable, Equatable {
 }
 
 public struct PutBackResult: Sendable {
-    public let restored: [String]
+    /// Original paths that were restored.
+    public var restored: [String] { restoredItems.map(\.originalPath) }
+    /// The restored items, with the Trash location each came from.
+    public let restoredItems: [TrashedItem]
     public let failed: [TrashedItem]
 }
 
@@ -127,7 +130,7 @@ public enum FileActions {
     /// now exists at the original path, that item is reported as failed.
     public static func putBack(_ items: [TrashedItem]) async -> PutBackResult {
         await Task.detached(priority: .userInitiated) {
-            var restored: [String] = []
+            var restored: [TrashedItem] = []
             var failed: [TrashedItem] = []
             let fm = FileManager.default
             for item in items {
@@ -140,12 +143,12 @@ public enum FileActions {
                 do {
                     try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
                     try fm.moveItem(at: item.trashedURL, to: dest)
-                    restored.append(item.originalPath)
+                    restored.append(item)
                 } catch {
                     failed.append(item)
                 }
             }
-            return PutBackResult(restored: restored, failed: failed)
+            return PutBackResult(restoredItems: restored, failed: failed)
         }.value
     }
 

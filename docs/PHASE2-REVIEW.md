@@ -8,16 +8,40 @@ _6 Dec 2026 · branch `feature/phase-2-snapshot-swap` against `develop` (4 commi
 
 | # | Severity | Finding | Status |
 |---|---|---|---|
-| 1 | High | A refresh can enter mount points and folders the scan skipped, and scans new folders with no size limit | Verified |
-| 2 | Medium | Hard links and APFS clones are counted at full size after a refresh | Reviewer only |
-| 3 | Medium | Put Back can insert the same item twice | Verified |
-| 4 | Medium | Every Move to Trash fully rescans `~/.Trash` | Verified |
+| 1 | High | A refresh can enter mount points and folders the scan skipped, and scans new folders with no size limit | Verified · **Fixed** |
+| 2 | Medium | Hard links and APFS clones are counted at full size after a refresh | Reviewer only · **Fixed** |
+| 3 | Medium | Put Back can insert the same item twice | Verified · **Fixed** |
+| 4 | Medium | Every Move to Trash fully rescans `~/.Trash` | Verified · **Fixed** |
 | 5 | Low | Sidebar rows recompute "Changed since scan" expensively on every render | Reviewer only |
 | 6 | Low | The name buffer only grows, and offsets break past 4 GiB | Reviewer only |
 | 7 | Low | A "changed" mark on the scan root can never be cleared | Verified |
 | 8 | Low | An update dropped by a newer full scan still changes marks and messages | Verified |
 | 9 | Low | Cloud audit references go stale after each swap (feature flag off) | Reviewer only |
-| 10 | Low | Refresh matches entries by decoded `String`, not raw name bytes | Reviewer only |
+| 10 | Low | Refresh matches entries by decoded `String`, not raw name bytes | Reviewer only · **Fixed** (with #1) |
+
+## Fixes
+
+On `feature/phase-2-snapshot-swap`, after this review. `swift test`: 45 tests pass; both app schemes build. Not yet tried in the running app.
+
+- **#1:**
+  - The scan now records mount points (`NodeFlags.isMountPoint`).
+  - `TreeRefresher.canRefreshInside` refuses mount points, unreadable (`.isInaccessible`) folders, iCloud-only (dataless) folders, symlinks and virtual nodes. One-level, subtree and FSEvents refreshes all check it.
+  - Folder scans during a refresh stop after 50,000 entries (`defaultEntryBudget`). The folder is then reported as too large and marked "Changed since scan", including new folders that aren't in the tree yet.
+  - An explicit Refresh This Folder has no limit.
+- **#2:** refreshed files get the sizes a full scan would give (`TreeRefresher.attributed`):
+  - A new hard link, or one that was already a duplicate, counts 0 and is flagged `.isHardLinkDup`.
+  - A new APFS clone counts only its private blocks.
+  - A file that already carried a clone's shared blocks keeps them.
+  - Remaining gap: when every link to a file is new, it's undercounted until the next scan.
+- **#3:**
+  - The splicer drops an insert whose name is already taken under the same parent, by a child that stays or by an earlier insert.
+  - Put Back refreshes each affected folder only once.
+- **#4:**
+  - Move to Trash and Put Back now move the subtree inside the tree (`TreeRefresher.moveEdits`, `DiskSnapshot.subtree(at:rootName:)`), with no rescan of `~/.Trash`.
+  - When the source isn't in the tree, the destination's folder gets one budgeted one-level refresh.
+- **#10:** one-level refresh matches entries and rebuilds names from raw bytes.
+
+Tests added: duplicate-name inserts; refreshes refusing mount-point, unreadable and dataless folders; a new folder over the budget; hard-link and clone sizes; Trash and Put Back moves; Put Back into recreated folders matching a fresh scan.
 
 ## High
 

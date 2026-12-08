@@ -24,7 +24,8 @@ public enum SnapshotSplicer {
     }
 
     /// Applies `edits` to `base`. Edits on nodes inside a subtree that another edit replaces or
-    /// removes are ignored. Returns `base` unchanged when no edit applies.
+    /// removes are ignored, and so is an insert whose name is already taken under that parent
+    /// (by a child that stays, or by an earlier insert). Returns `base` unchanged when no edit applies.
     public static func apply(
         _ edits: [Edit],
         to base: DiskSnapshot,
@@ -81,6 +82,16 @@ public enum SnapshotSplicer {
         }
         for p in Array(inserts.keys) where hasTargetedAncestor(from: p) {
             inserts[p] = nil
+        }
+
+        // One child per name: drop inserts that would duplicate a remaining child or each other.
+        for (p, ks) in inserts {
+            var taken = Set<[UInt8]>()
+            for c in base.childIndices(of: p) where !removed.contains(c) {
+                taken.insert(base.nameBytes(at: c))
+            }
+            let kept = ks.filter { taken.insert(subs[$0 - 1].nameBytes(at: 0)).inserted }
+            inserts[p] = kept.isEmpty ? nil : kept
         }
         guard !replaced.isEmpty || !removed.isEmpty || !inserts.isEmpty else { return base }
 
@@ -259,10 +270,66 @@ public enum SnapshotSplicer {
 }
 
 extension DiskSnapshot {
+    /// The raw UTF-8 name bytes of the node at `index`.
+    public func nameBytes(at index: Int32) -> [UInt8] {
+        let node = nodes.node(at: index)
+        let start = Int(node.nameOffset)
+        let len = Int(node.nameLength)
+        guard len > 0 else { return [] }
+        return names.withUnsafeBufferPointer { Array($0[start ..< start + len]) }
+    }
+
+    /// A standalone copy of the subtree at `index`, optionally renamed, e.g. to move a folder
+    /// into the Trash (where Finder may append " 2") without rescanning it.
+    public func subtree(at index: Int32, rootName: String? = nil) -> DiskSnapshot {
+        var out = ContiguousArray<FileNode>()
+        var outNames: [UInt8] = []
+        var root = nodes.node(at: index)
+        let rootBytes = rootName.map { Array($0.utf8) } ?? nameBytes(at: index)
+        root.parentIdx = -1
+        root.firstChildIdx = -1
+        root.childCount = 0
+        root.nameOffset = 0
+        root.nameLength = UInt16(clamping: rootBytes.count)
+        out.append(root)
+        outNames.append(contentsOf: rootBytes)
+
+        var queue: [(source: Int32, newIndex: Int32)] = [(index, 0)]
+        var head = 0
+        names.withUnsafeBufferPointer { nameBuf in
+            while head < queue.count {
+                let (source, newIndex) = queue[head]
+                head += 1
+                let range = childIndices(of: source)
+                guard !range.isEmpty else { continue }
+                out[Int(newIndex)].firstChildIdx = Int32(out.count)
+                out[Int(newIndex)].childCount = Int32(range.count)
+                for c in range {
+                    var n = nodes.node(at: c)
+                    let hasKids = n.childCount > 0
+                    let start = Int(n.nameOffset)
+                    n.nameOffset = UInt32(outNames.count)
+                    outNames.append(contentsOf: nameBuf[start ..< start + Int(n.nameLength)])
+                    n.parentIdx = newIndex
+                    n.firstChildIdx = -1
+                    n.childCount = 0
+                    let childIndex = Int32(out.count)
+                    out.append(n)
+                    if hasKids { queue.append((c, childIndex)) }
+                }
+            }
+        }
+        return DiskSnapshot(nodes: .owned(out), names: .owned(outNames), metadata: metadata)
+    }
+
     /// A one-node snapshot describing a single file (or an entry that isn't scanned into, such as a
     /// symlink or mount point), used to add or update one entry with `SnapshotSplicer`.
     public static func leaf(name: String, entry: PendingEntry, metadata: SnapshotMetadata) -> DiskSnapshot {
-        let bytes = Array(name.utf8)
+        leaf(nameBytes: Array(name.utf8), entry: entry, metadata: metadata)
+    }
+
+    /// Same as `leaf(name:entry:metadata:)`, keeping the on-disk name bytes exactly.
+    public static func leaf(nameBytes bytes: [UInt8], entry: PendingEntry, metadata: SnapshotMetadata) -> DiskSnapshot {
         let node = FileNode(
             allocatedSize: entry.allocatedSize,
             logicalSize: entry.logicalSize,
