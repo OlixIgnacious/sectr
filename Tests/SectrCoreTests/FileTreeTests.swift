@@ -509,4 +509,103 @@ struct FileTreeTests {
         let file = try #require(refreshed.resolveIndex(forDiskPath: root.path + "/was-folder"))
         #expect(!refreshed.node(at: file).isDirectory)
     }
+
+    // MARK: - Second review (fix commits)
+
+    @Test("Put Back with the Trash in the scan refreshes a recreated destination folder")
+    func putBackIntoRecreatedFolderWithTrashInTree() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("sectr-pb2-\(UUID().uuidString)").resolvingSymlinksInPath()
+        let trashed = root.appendingPathComponent(".Trash/item")
+        try fm.createDirectory(at: trashed, withIntermediateDirectories: true)
+        try Data(repeating: 6, count: 4_096).write(to: trashed.appendingPathComponent("payload"))
+        defer { try? fm.removeItem(at: root) }
+        let scanner = LocalAPFSScanner()
+        let base = try await scanner.scan(target: .folder(root))
+
+        // Put Back recreates A/B and moves the item there.
+        let destination = root.appendingPathComponent("A/B/item")
+        try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.moveItem(at: trashed, to: destination)
+
+        let result = await TreeRefresher.moveEdits(in: base, moves: [(from: trashed.path, to: destination.path)], scanner: scanner)
+        let refreshed = SnapshotSplicer.apply(result.edits, to: base)
+        expectWellFormed(refreshed)
+        #expect(refreshed.resolveIndex(forDiskPath: destination.path + "/payload") != nil)
+        #expect(refreshed.resolveIndex(forDiskPath: trashed.path) == nil)
+        #expect(fileMap(refreshed) == fileMap(try await scanner.scan(target: .folder(root))))
+    }
+
+    @Test("Folders already known to be too large aren't rescanned on every event")
+    func knownTooLargeFoldersAreNotRescanned() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("sectr-known-\(UUID().uuidString)").resolvingSymlinksInPath()
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let scanner = LocalAPFSScanner()
+        let base = try await scanner.scan(target: .folder(root))
+        let growing = root.appendingPathComponent("unzipping")
+        try fm.createDirectory(at: growing, withIntermediateDirectories: true)
+        try Data(repeating: 1, count: 64).write(to: growing.appendingPathComponent("f"))
+
+        let result = await TreeRefresher.fsEventEdits(
+            in: base, changed: [growing.path], recursive: [], descendantLimit: 50_000,
+            knownTooLarge: [growing.path], scanner: scanner
+        )
+        #expect(result.edits.isEmpty)
+        #expect(result.tooLarge == [growing.path])
+    }
+
+    @Test("A recursive change under a new folder scans it in instead of marking the root")
+    func recursiveChangeUnderNewFolder() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("sectr-recnew-\(UUID().uuidString)").resolvingSymlinksInPath()
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let scanner = LocalAPFSScanner()
+        let base = try await scanner.scan(target: .folder(root))
+        let deep = root.appendingPathComponent("cloned/repo/src")
+        try fm.createDirectory(at: deep, withIntermediateDirectories: true)
+        try Data(repeating: 2, count: 1_024).write(to: deep.appendingPathComponent("main.swift"))
+
+        let result = await TreeRefresher.fsEventEdits(
+            in: base, changed: [], recursive: [deep.path], descendantLimit: 50_000, scanner: scanner
+        )
+        #expect(result.tooLarge.isEmpty)
+        let refreshed = SnapshotSplicer.apply(result.edits, to: base)
+        #expect(refreshed.resolveIndex(forDiskPath: deep.path + "/main.swift") != nil)
+    }
+
+    @Test("Refresh This Folder may enter folders the scan couldn't read, but never another volume")
+    func userInitiatedRefreshEntersSkippedFolders() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("sectr-user-\(UUID().uuidString)").resolvingSymlinksInPath()
+        for name in ["Documents", "Volume"] {
+            try fm.createDirectory(at: root.appendingPathComponent(name), withIntermediateDirectories: true)
+            try Data(repeating: 3, count: 2_048).write(to: root.appendingPathComponent(name + "/file"))
+        }
+        defer { try? fm.removeItem(at: root) }
+        let builder = FileTreeArenaBuilder(rootName: "Root", initialNodeCapacity: 8)
+        var names: [UInt8] = []
+        var entries: [PendingEntry] = []
+        for (name, flags) in [("Documents", NodeFlags([.isDirectory])), ("Volume", NodeFlags([.isDirectory, .isMountPoint]))] {
+            let bytes = Array(name.utf8)
+            entries.append(PendingEntry(nameStartInBatch: names.count, nameLength: UInt16(bytes.count),
+                                        allocatedSize: 0, logicalSize: 0, modTime: 0, flags: flags))
+            names += bytes
+        }
+        let (_, dirs) = builder.appendDirectoryBatch(parentIdx: 0, entries: entries, batchNameBytes: names)
+        builder.recordInaccessible(nodeIdx: dirs[0], path: root.path + "/Documents")
+        let base = builder.finalize(metadataBase: SnapshotMetadata(
+            rootDisplayPath: root.path, scanRootPath: root.path, fdaGranted: false, isFullDataVolume: false
+        )).snapshot
+
+        let documents = try #require(base.resolveIndex(forDiskPath: root.path + "/Documents"))
+        let volume = try #require(base.resolveIndex(forDiskPath: root.path + "/Volume"))
+        #expect(await TreeRefresher.subtreeEdit(in: base, at: documents).edits.isEmpty)
+        let explicit = await TreeRefresher.subtreeEdit(in: base, at: documents, userInitiated: true)
+        let refreshed = SnapshotSplicer.apply(explicit.edits, to: base)
+        #expect(refreshed.resolveIndex(forDiskPath: root.path + "/Documents/file") != nil)
+        #expect(await TreeRefresher.subtreeEdit(in: base, at: volume, userInitiated: true).edits.isEmpty)
+    }
 }

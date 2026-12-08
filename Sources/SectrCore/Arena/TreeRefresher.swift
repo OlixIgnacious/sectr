@@ -52,7 +52,8 @@ public enum TreeRefresher {
         directory index: Int32,
         scanner: LocalAPFSScanner = LocalAPFSScanner(),
         options: ScanOptions = refreshScanOptions(),
-        entryBudget: Int? = defaultEntryBudget
+        entryBudget: Int? = defaultEntryBudget,
+        knownTooLarge: Set<String> = []
     ) async -> RefreshResult {
         guard index >= 0, Int(index) < snapshot.nodeCount else { return RefreshResult() }
         let dirNode = snapshot.node(at: index)
@@ -124,7 +125,13 @@ public enum TreeRefresher {
                     result.edits.append(.replace(index: c, with: leaf(old: old)))
                 }
             } else if isScannableDir {
-                await scanIn { .insert(parent: index, $0) }
+                if knownTooLarge.contains(childPath) {
+                    // Already found too large (e.g. an unzip or clone still running): keep it
+                    // marked instead of scanning up to the budget again on every event.
+                    result.tooLarge.append(childPath)
+                } else {
+                    await scanIn { .insert(parent: index, $0) }
+                }
             } else {
                 result.edits.append(.insert(parent: index, leaf(old: nil)))
             }
@@ -159,13 +166,16 @@ public enum TreeRefresher {
     }
 
     /// Rescans the whole folder at `index` (up to `entryBudget` entries when given); removes it
-    /// if it no longer exists.
+    /// if it no longer exists. `userInitiated` (Refresh This Folder) may also enter folders the
+    /// scan couldn't read or that were iCloud-only, since access may have changed since; it
+    /// still never enters another volume.
     public static func subtreeEdit(
         in snapshot: DiskSnapshot,
         at index: Int32,
         scanner: LocalAPFSScanner = LocalAPFSScanner(),
         options: ScanOptions = refreshScanOptions(),
-        entryBudget: Int? = nil
+        entryBudget: Int? = nil,
+        userInitiated: Bool = false
     ) async -> RefreshResult {
         guard index >= 0, Int(index) < snapshot.nodeCount else { return RefreshResult() }
         let node = snapshot.node(at: index)
@@ -176,7 +186,10 @@ public enum TreeRefresher {
         if !FileManager.default.fileExists(atPath: path, isDirectory: &isDir) {
             return RefreshResult(edits: index == 0 ? [] : [.remove(index: index)])
         }
-        guard isDir.boolValue, canRefreshInside(node) else { return RefreshResult() }
+        let allowed = userInitiated
+            ? node.isDirectory && !node.isSymlink && !node.flags.contains(.isMountPoint)
+            : canRefreshInside(node)
+        guard isDir.boolValue, allowed else { return RefreshResult() }
         switch await scanFolder(path, scanner: scanner, options: options, entryBudget: entryBudget) {
         case .scanned(let sub): return RefreshResult(edits: [.replace(index: index, with: sub)])
         case .tooLarge: return RefreshResult(tooLarge: [path])
@@ -194,12 +207,20 @@ public enum TreeRefresher {
         changed: Set<String>,
         recursive: Set<String>,
         descendantLimit: UInt32,
+        knownTooLarge: Set<String> = [],
         scanner: LocalAPFSScanner = LocalAPFSScanner()
     ) async -> RefreshResult {
         var result = RefreshResult()
         let budget = Int(descendantLimit)
         var recursiveIndices = Set<Int32>()
+        var changed = changed
         for path in recursive.sorted() {
+            // A recursive change in a folder that isn't in the tree yet: refreshing its closest
+            // existing folder one level scans it in (budgeted), without marking that whole folder.
+            guard base.resolveIndex(forDiskPath: path) != nil else {
+                changed.insert(path)
+                continue
+            }
             guard let idx = base.nearestExistingIndex(forDiskPath: path),
                   recursiveIndices.insert(idx).inserted else { continue }
             let node = base.node(at: idx)
@@ -216,7 +237,9 @@ public enum TreeRefresher {
             guard let idx = base.nearestExistingIndex(forDiskPath: path),
                   !recursiveIndices.contains(idx),
                   oneLevelIndices.insert(idx).inserted else { continue }
-            result.merge(await oneLevelEdits(in: base, directory: idx, scanner: scanner, entryBudget: budget))
+            result.merge(await oneLevelEdits(
+                in: base, directory: idx, scanner: scanner, entryBudget: budget, knownTooLarge: knownTooLarge
+            ))
         }
         return result
     }
@@ -237,8 +260,14 @@ public enum TreeRefresher {
             let destinationName = (move.to as NSString).lastPathComponent
             if let source = base.resolveIndex(forDiskPath: move.from), source != 0 {
                 result.edits.append(.remove(index: source))
-                if let parent = base.resolveIndex(forDiskPath: destinationParent), canRefreshInside(base.node(at: parent)) {
-                    result.edits.append(.insert(parent: parent, base.subtree(at: source, rootName: destinationName)))
+                if let parent = base.resolveIndex(forDiskPath: destinationParent) {
+                    if canRefreshInside(base.node(at: parent)) {
+                        result.edits.append(.insert(parent: parent, base.subtree(at: source, rootName: destinationName)))
+                    }
+                } else if let parent = base.nearestExistingIndex(forDiskPath: destinationParent) {
+                    // The destination folder was recreated (Put Back): refresh its closest
+                    // existing ancestor, which scans the recreated folders in.
+                    refreshDirs.insert(parent)
                 }
             } else if let parent = base.nearestExistingIndex(forDiskPath: destinationParent) {
                 refreshDirs.insert(parent)

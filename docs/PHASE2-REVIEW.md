@@ -59,6 +59,27 @@ On `feature/phase-2-snapshot-swap`, after this review: #1–#4 and #10 in `520b1
 
 Tests added: only live names after repeated splices; top-level marks for new folders; insert into an empty folder and replace at the root; file ↔ folder type changes; duplicate-name inserts; refreshes refusing mount-point, unreadable and dataless folders; a new folder over the budget; hard-link and clone sizes; Trash and Put Back moves; Put Back into recreated folders matching a fresh scan.
 
+## Second review (of the fix commits `520b14c` and `018de3e`)
+
+A second read-only review checked the fixes. It rated #1, #3–#6 and #8 fixed, #7, #9 and #10 fixed with small leftovers, and #2 partially fixed. It found six new issues, mostly introduced by the fixes. The ones below are fixed in the commit after `018de3e`. `swift test`: 53 tests pass; both app schemes build. Not yet tried in the running app.
+
+| # | Severity | Issue | Fix |
+|---|---|---|---|
+| R1 | Medium | Swaps kept the scanned snapshot alive beside the spliced tree, roughly doubling tree memory (#9 side effect) | `lastLocalSnapshot` follows the tree again, except while a cross-location audit report needs the scanned snapshot |
+| R2 | Low | Put Back dropped the item when the Trash was in the scan and the destination folder was recreated | `moveEdits` refreshes the closest existing ancestor (one level, budgeted) |
+| R3 | Low | "Refreshing X…" stayed on screen when the refresh was dropped by a newer scan | A dropped plan clears the message it would have set |
+| R4 | Low | Refresh This Folder refused folders that were unreadable or iCloud-only at scan time | An explicit refresh (`userInitiated`) may enter them; it still refuses mount points, with a clear message |
+| R5 | Low | The cross-location audit could store a report for a local snapshot replaced during the audit | The report is stored only if the local snapshot is unchanged |
+| R6 | Low | A too-large new folder was rescanned up to the budget on every FSEvents batch | Folders already marked are passed as `knownTooLarge` and stay marked without rescanning |
+| #7 leftover | Low | A recursive event under a new top-level folder marked the whole root | A recursive path not in the tree refreshes its closest existing folder one level, which scans the new folder in |
+
+Still open (known limitations, not fixed):
+- **#2, folders:** new folders and subtree rescans only deduplicate hard links and clones within themselves. A `pnpm install`, or a Finder Duplicate of a folder containing clones, still overcounts until the next full scan, because nodes don't store link or clone identities across the tree.
+- **#2, link counts:** when the other link to a file is deleted, its remaining link keeps size 0 until the next scan, because link-count changes don't change the modification time.
+- **#10, new folders:** a new subfolder whose name isn't valid UTF-8 (non-APFS volumes only) can't be opened by path and is left out until the next scan.
+- **Budget:** the entry budget is checked on throttled progress (about 12 per second, after whole directories), so it's soft and can't stop one huge flat directory.
+- **Untested:** the AppModel-level behaviour (dropped plans, marks, Review List sizes) has no unit tests because it lives in the app target.
+
 ## High
 
 ### 1. A refresh can enter folders the full scan deliberately skipped, and scans new folders with no size limit

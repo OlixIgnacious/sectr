@@ -774,6 +774,7 @@ public final class AppModel {
         let plan = await makePlan(base)
         guard tree?.arenaID == base.arenaID else {
             SectrLog.tree.info("\(label, privacy: .public): dropped, the tree was replaced meanwhile")
+            if plan.updatesMessage { lastActionMessage = nil }
             return
         }
         if !plan.edits.isEmpty {
@@ -783,6 +784,7 @@ public final class AppModel {
             }.value
             guard tree?.arenaID == base.arenaID else {
                 SectrLog.tree.info("\(label, privacy: .public): dropped, the tree was replaced meanwhile")
+                if plan.updatesMessage { lastActionMessage = nil }
                 return
             }
             if spliced.arenaID != base.arenaID {
@@ -808,8 +810,11 @@ public final class AppModel {
 
         let newTree = FileTree(snapshot: snapshot)
         tree = newTree
-        // `lastLocalSnapshot` stays the scanned snapshot: the cross-location audit holds node
-        // indices into it, which a swapped tree would invalidate.
+        // While a cross-location audit report exists it holds node indices into the scanned
+        // snapshot, so that one stays; otherwise follow the tree so the old arrays are freed.
+        if crossAuditReport == nil && !snapshot.metadata.isSummary {
+            lastLocalSnapshot = snapshot
+        }
 
         let zoom = zoomPath
             .flatMap { snapshot.nearestExistingIndex(forDiskPath: $0) }
@@ -899,7 +904,8 @@ public final class AppModel {
             self.pendingRecursiveDirs.removeAll()
             return TreeUpdatePlan(await TreeRefresher.fsEventEdits(
                 in: base, changed: changed, recursive: recursive,
-                descendantLimit: Self.autoRefreshDescendantLimit
+                descendantLimit: Self.autoRefreshDescendantLimit,
+                knownTooLarge: self.stalePaths
             ))
         }
     }
@@ -965,6 +971,10 @@ public final class AppModel {
             rescan()
             return
         }
+        if node.flags.contains(.isMountPoint) {
+            lastActionMessage = "\(tree.name(of: ref)) is another volume. Choose it in the Open panel to scan it."
+            return
+        }
         let path = tree.fullDiskPath(for: ref)
         lastActionMessage = "Refreshing \(tree.name(of: ref))…"
         let name = tree.name(of: ref)
@@ -973,7 +983,7 @@ public final class AppModel {
             var plan = TreeUpdatePlan()
             plan.updatesMessage = true
             if let idx = base.resolveIndex(forDiskPath: path) {
-                plan.edits = await TreeRefresher.subtreeEdit(in: base, at: idx).edits
+                plan.edits = await TreeRefresher.subtreeEdit(in: base, at: idx, userInitiated: true).edits
             }
             if plan.edits.isEmpty {
                 plan.message = "Couldn't refresh \(name). Rescan to update it."
@@ -1253,7 +1263,9 @@ public final class AppModel {
             cloudSnapshot: cloud,
             cloudChecksums: lastCloudChecksums
         )
-        self.crossAuditReport = report
         self.isAuditingCloud = false
+        // The report holds node indices into `local`: drop it if another scan replaced it.
+        guard lastLocalSnapshot?.arenaID == local.arenaID else { return }
+        self.crossAuditReport = report
     }
 }
