@@ -138,6 +138,8 @@ public final class AppModel {
     private var searchCancellation: ScanCancellationToken?
     private var devBloatRefreshTask: Task<Void, Never>?
     private var devBloatGeneration: UInt64 = 0
+    private var lastDevBloatWalk: ContinuousClock.Instant?
+    private static let devBloatMinimumInterval: Duration = .seconds(60)
     /// Serializes every change to `tree` (FSEvents refreshes, Trash, Put Back, eviction).
     private var treeUpdateTail: Task<Void, Never>?
     /// FSEvents paths waiting for the next tree update; batches arriving meanwhile are merged.
@@ -995,11 +997,17 @@ public final class AppModel {
         }
     }
 
-    /// Coalesces Dev & AI Bloat refreshes after live changes: at most one walk every few seconds.
+    /// Coalesces Dev & AI Bloat refreshes after live changes: at most one walk a minute. A walk of a large
+    /// tree takes seconds of CPU, and live changes can arrive every few seconds on a busy disk.
     private func scheduleDevBloatRefresh(after delay: Duration = .seconds(3)) {
         devBloatRefreshTask?.cancel()
+        var wait = delay
+        if let last = lastDevBloatWalk {
+            let since = ContinuousClock.now - last
+            if since < Self.devBloatMinimumInterval { wait = max(delay, Self.devBloatMinimumInterval - since) }
+        }
         devBloatRefreshTask = Task {
-            try? await Task.sleep(for: delay)
+            try? await Task.sleep(for: wait)
             guard !Task.isCancelled else { return }
             refreshDevBloat()
         }
@@ -1069,6 +1077,7 @@ public final class AppModel {
         // overwrite newer results.
         devBloatGeneration &+= 1
         let generation = devBloatGeneration
+        lastDevBloatWalk = .now
         Task.detached(priority: .utility) { [weak self] in
             let bloatStart = ContinuousClock.now
             let findings = DevBloatScanner.scan(tree: tree)
