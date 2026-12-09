@@ -15,19 +15,19 @@ enum DotOrbMood: Equatable {
 
     var speed: Double {
         switch self {
-        case .idle: 1.0
-        case .scanning: 1.8
-        case .calm: 0.7
-        case .almostFull: 1.2
+        case .idle: 0.75
+        case .scanning: 1.6
+        case .calm: 0.55
+        case .almostFull: 1.0
         }
     }
 
     var foldScale: Float {
         switch self {
-        case .idle: 1.0
-        case .scanning: 1.3
-        case .calm: 0.45
-        case .almostFull: 1.1
+        case .idle: 0.8
+        case .scanning: 1.25
+        case .calm: 0.4
+        case .almostFull: 1.0
         }
     }
 
@@ -99,6 +99,7 @@ final class DotOrbDriver: NSObject, MTKViewDelegate {
     private var level: Float?
     private var shownLevel: Float?
     private var phase: Double = 7.6          // start in the calm, closed part of the loop
+    private var hasStarted = false
     private var foldScale: Float = 1
     private var lastFrame: CFTimeInterval = CACurrentMediaTime()
     private var isVisible = false
@@ -118,6 +119,8 @@ final class DotOrbDriver: NSObject, MTKViewDelegate {
 
     func update(mood: DotOrbMood, level: Float?, view: DotOrbMTKView) {
         let levelChanged = level != self.level
+        if !hasStarted, mood == .scanning { phase = 2.0 }   // a scan starts mid-fold, not on the calm, closed sphere
+        hasStarted = true
         self.mood = mood
         self.level = level
         if shownLevel == nil || level == nil { shownLevel = level }
@@ -158,7 +161,9 @@ final class DotOrbDriver: NSObject, MTKViewDelegate {
         }
         renderer.foldScale = foldScale
         renderer.encode(into: commandBuffer, pass: pass, drawableSize: view.drawableSize, time: phase,
-                        level: level == nil ? nil : shownLevel, ringPulse: mood.ringPulse)
+                        level: level == nil ? nil : shownLevel, ringPulse: mood.ringPulse,
+                        dark: view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua,
+                        pointScale: Float(view.window?.backingScaleFactor ?? 2))
         commandBuffer.present(drawable)
         commandBuffer.commit()
     }

@@ -24,8 +24,10 @@ final class DotOrbRenderer {
     private let dotPipeline: MTLRenderPipelineState
     private let fillPipeline: MTLRenderPipelineState
     private let ringPipeline: MTLRenderPipelineState
-    private let positions: MTLBuffer
-    private let parts: [Part]
+    private let device: MTLDevice
+    private var positions: MTLBuffer?
+    private var parts: [Part] = []
+    private var builtSegments: Int?
 
     private struct Part {
         var params: OrbPart
@@ -56,15 +58,30 @@ final class DotOrbRenderer {
               let ring = pipeline("orbRingVertex", "orbRingFragment")
         else { return nil }
 
-        // The values used for the approved Blender render.
-        let shell = OrbPart(segments: 200, rings: 64, base: 0, followsBeats: 1, radius: 1.0, amplitude: 1.6, noiseScale: 0.5,
-                            drift: 0.9, twist: 0.6, flatten: 1.0, wallPull: 0.85, spinRate: 1.0,
-                            spinAxis: SIMD4(simd_normalize(SIMD3<Float>(0.35, 1.0, 0.2)), 0),
-                            dotRadius: 0.0046, fillStrength: 0.10, fillBase: 0.025)
-        var core = OrbPart(segments: 48, rings: 24, base: 0, followsBeats: 0, radius: 0.3, amplitude: 0.3, noiseScale: 1.0,
-                           drift: 1.26, twist: 1.5, flatten: 0.38, wallPull: 0, spinRate: -2.0,
-                           spinAxis: SIMD4(simd_normalize(SIMD3<Float>(0.8, 0.3, 1.0)), 0),
-                           dotRadius: 0.0032, fillStrength: 0.25, fillBase: 0.22)
+        self.queue = queue
+        self.deformPipeline = deform
+        self.dotPipeline = dots
+        self.fillPipeline = fill
+        self.ringPipeline = ring
+        self.device = device
+    }
+
+    /// Builds the shell and core grids (only when the size changes). Dot density follows the orb's size in points,
+    /// so dots sit about 3 pt apart on any display; a small orb with a dense grid turns into a solid blob.
+    private func prepare(orbDiameterPoints: Float) {
+        let segments = min(400, max(48, Int((Float.pi * orbDiameterPoints / 3.6 / 16).rounded()) * 16))   // ~3.6 pt apart
+        guard segments != builtSegments else { return }
+        let rings = max(16, Int(Float(segments) / 3.1))
+        let coreSegments = max(20, segments / 4 / 4 * 4), coreRings = max(10, rings / 3)
+        // The look designed in Blender.
+        let shell = OrbPart(segments: UInt32(segments), rings: UInt32(rings), base: 0, followsBeats: 1,
+                            radius: 1.0, amplitude: 1.6, noiseScale: 0.5, drift: 0.9, twist: 0.6, flatten: 1.0,
+                            wallPull: 0.85, spinRate: 1.0, spinAxis: SIMD4(simd_normalize(SIMD3<Float>(0.35, 1.0, 0.2)), 0),
+                            dotRadius: 0.0048, fillStrength: 0.10, fillBase: 0.02)
+        var core = OrbPart(segments: UInt32(coreSegments), rings: UInt32(coreRings), base: 0, followsBeats: 0,
+                           radius: 0.24, amplitude: 0.3, noiseScale: 1.0, drift: 1.26, twist: 1.5, flatten: 0.38,
+                           wallPull: 0, spinRate: -2.0, spinAxis: SIMD4(simd_normalize(SIMD3<Float>(0.8, 0.3, 1.0)), 0),
+                           dotRadius: 0.0032, fillStrength: 0.18, fillBase: 0.12)
         core.base = UInt32(shell.dotCount)
 
         var built: [Part] = []
@@ -79,28 +96,25 @@ final class DotOrbRenderer {
                     indices += [a, d, b, b, d, e]
                 }
             }
-            guard let buffer = device.makeBuffer(bytes: indices, length: indices.count * MemoryLayout<UInt32>.stride) else { return nil }
+            guard let buffer = device.makeBuffer(bytes: indices, length: indices.count * MemoryLayout<UInt32>.stride) else { return }
             built.append(Part(params: part, fillIndices: buffer, fillIndexCount: indices.count))
         }
-        guard let positions = device.makeBuffer(length: (shell.dotCount + core.dotCount) * MemoryLayout<SIMD4<Float>>.stride,
-                                                options: .storageModePrivate)
-        else { return nil }
-
-        self.queue = queue
-        self.deformPipeline = deform
-        self.dotPipeline = dots
-        self.fillPipeline = fill
-        self.ringPipeline = ring
-        self.positions = positions
-        self.parts = built
+        guard let buffer = device.makeBuffer(length: (shell.dotCount + core.dotCount) * MemoryLayout<SIMD4<Float>>.stride,
+                                             options: .storageModePrivate) else { return }
+        positions = buffer
+        parts = built
+        builtSegments = segments
     }
 
     func makeCommandBuffer() -> MTLCommandBuffer? { queue.makeCommandBuffer() }
 
     /// Encodes one frame. `time` is seconds into the 15 s loop; `level` (0...1) draws the ring, `nil` hides it.
     func encode(into commandBuffer: MTLCommandBuffer, pass: MTLRenderPassDescriptor, drawableSize: CGSize,
-                time: Double, level: Float?, ringPulse: Float = 1) {
+                time: Double, level: Float?, ringPulse: Float = 1, dark: Bool = false, pointScale: Float = 2) {
         let width = Float(max(drawableSize.width, 1)), height = Float(max(drawableSize.height, 1))
+        // the sphere is about 0.774 of the view's height across (unit sphere, 85 mm lens, 6.1 away)
+        prepare(orbDiameterPoints: height * 0.774 / max(pointScale, 1))
+        guard let positions else { return }
         let frame = Float(time * 30 + 1)
         // Camera as in the Blender scene: at (0, -6.1, 0) looking along +Y with Z up, 85 mm lens, 36 mm sensor.
         let fovY: Float = 2 * atan(18 / 85)
@@ -111,7 +125,7 @@ final class DotOrbRenderer {
                                               SIMD4(0, 0, far / (near - far), far * near / (near - far)), SIMD4(0, 0, -1, 0)])
         var frameParams = OrbFrame(viewProjection: projection * view, camera: SIMD4(0, -6.1, 0, 1),
                                    theta: frame * 2 * .pi / 450, beat: OrbBeats.foldStrength(at: Float(time)) * foldScale,
-                                   pixelsPerUnit: height / 2 * focal, pad: 0)
+                                   pixelsPerUnit: height / 2 * focal, dark: dark ? 1 : 0)
 
         guard let compute = commandBuffer.makeComputeCommandEncoder() else { return }
         compute.setComputePipelineState(deformPipeline)
@@ -130,6 +144,8 @@ final class DotOrbRenderer {
         render.setVertexBytes(&frameParams, length: MemoryLayout<OrbFrame>.stride, index: 1)
         for part in parts {                                   // per part: glassy fill, cyan glow, then the dots
             var params = part.params
+            // dots 1 pt across on screen (0.75 pt in the core): size = 2 · dotRadius · pixelsPerUnit / 6.1
+            params.dotRadius = (params.followsBeats != 0 ? 1.0 : 0.75) * pointScale * 6.1 / (2 * frameParams.pixelsPerUnit)
             render.setVertexBytes(&params, length: MemoryLayout<OrbPart>.stride, index: 2)
             render.setRenderPipelineState(fillPipeline)
             render.drawIndexedPrimitives(type: .triangle, indexCount: part.fillIndexCount, indexType: .uint32,
@@ -158,7 +174,7 @@ struct OrbFrame {
     var theta: Float
     var beat: Float
     var pixelsPerUnit: Float
-    var pad: Float
+    var dark: Float
 }
 
 struct OrbPart {
@@ -226,7 +242,7 @@ extension DotOrbRenderer {
     #include <metal_stdlib>
     using namespace metal;
 
-    struct OrbFrame { float4x4 viewProjection; float4 camera; float theta; float beat; float pixelsPerUnit; float pad; };
+    struct OrbFrame { float4x4 viewProjection; float4 camera; float theta; float beat; float pixelsPerUnit; float dark; };
     struct OrbPart { uint segments; uint rings; uint base; uint followsBeats;
                      float radius; float amplitude; float noiseScale; float drift;
                      float twist; float flatten; float wallPull; float spinRate;
@@ -286,7 +302,14 @@ extension DotOrbRenderer {
         return lp > 1e-6 ? p / lp : float3(0, -1, 0);
     }
     float3 linearFromSRGB(float3 c) { return select(pow((c + 0.055) / 1.055, 2.4), c / 12.92, c <= 0.04045); }
-    float3 dotColor(float graze) {
+    float3 dotColor(float graze, float dark) {
+        if (dark > 0.5) {          // on a dark window: dim blue face-on, brightening to cyan and near white at the edges
+            float3 d0 = linearFromSRGB(float3(0x3E, 0x5C, 0x93) / 255.0), d1 = linearFromSRGB(float3(0x5E, 0x8F, 0xE0) / 255.0);
+            float3 d2 = linearFromSRGB(float3(0x4F, 0xB4, 0xEE) / 255.0), d3 = linearFromSRGB(float3(0x9F, 0xD6, 0xF5) / 255.0);
+            if (graze < 0.6) return mix(d0, d1, graze / 0.6);
+            if (graze < 0.82) return mix(d1, d2, (graze - 0.6) / 0.22);
+            return mix(d2, d3, (graze - 0.82) / 0.18);
+        }
         float3 c0 = linearFromSRGB(float3(0x86, 0xA9, 0xE6) / 255.0), c1 = linearFromSRGB(float3(0x24, 0x59, 0xA8) / 255.0);
         float3 c2 = linearFromSRGB(float3(0x3F, 0xB6, 0xFF) / 255.0), c3 = linearFromSRGB(float3(0xE4, 0xF6, 0xFF) / 255.0);
         if (graze < 0.6) return mix(c0, c1, graze / 0.6);
@@ -302,10 +325,15 @@ extension DotOrbRenderer {
         float3 toCamera = F.camera.xyz - p;
         float facing = saturate(abs(dot(surfaceNormal(X, P, vid), normalize(toCamera)))), graze = 1.0 - facing;
         DotOut o; o.position = F.viewProjection * float4(p, 1.0);
-        float size = 2.0 * P.dotRadius * (mode == 0 ? 1.0 : 3.0) * F.pixelsPerUnit / length(toCamera);
+        // near the grid's poles the rows crowd into rings: thin them out
+        float poleRing = float(vid / P.segments + 1) / float(P.rings);
+        float pole = smoothstep(0.05, 0.65, sin(M_PI_F * poleRing));
+        float size = 2.0 * P.dotRadius * (mode == 0 ? mix(0.55, 1.0, pole) : 3.0) * F.pixelsPerUnit / length(toCamera);
         float alpha;
-        if (mode == 0) { o.color = float4(dotColor(graze), 1.0); alpha = mix(0.3, 1.0, graze); }
-        else { o.color = float4(linearFromSRGB(float3(0x7F, 0xD3, 0xFF) / 255.0), 1.0); alpha = clamp((0.22 - facing) / 0.22, 0.0, 1.0) * 0.085; }
+        // the far side of the shell recedes, so the front layer reads first
+        float front = saturate(0.5 + 0.5 * dot(normalize(p + 1e-5), normalize(F.camera.xyz)));
+        if (mode == 0) { o.color = float4(dotColor(graze, F.dark), 1.0); alpha = mix(0.16, 1.0, pow(graze, 0.8)) * mix(0.2, 1.0, pole) * mix(0.4, 1.0, front) * mix(1.0, 0.65, smoothstep(0.9, 1.0, graze)); }
+        else { o.color = float4(linearFromSRGB(float3(0x7F, 0xD3, 0xFF) / 255.0), 1.0); alpha = clamp((0.22 - facing) / 0.22, 0.0, 1.0) * (F.dark > 0.5 ? 0.03 : 0.045); }
         if (size < 1.5) { alpha *= size / 1.5; size = 1.5; }       // sub-pixel dots: keep their coverage, not their size
         o.size = size + 1.0; o.pixels = size + 1.0; o.color.a = alpha;
         return o;
@@ -316,17 +344,20 @@ extension DotOrbRenderer {
         return float4(in.color.rgb * a, a);
     }
 
-    struct FillOut { float4 position [[position]]; float alpha; };
+    struct FillOut { float4 position [[position]]; float alpha; float dark; };
     vertex FillOut orbFillVertex(uint vid [[vertex_id]], device const float3* X [[buffer(0)]], constant OrbFrame& F [[buffer(1)]],
                                  constant OrbPart& P [[buffer(2)]]) {
         float3 p = X[P.base + vid];
         float edge = saturate(1.0 - abs(dot(surfaceNormal(X, P, vid), normalize(F.camera.xyz - p))));
         FillOut o; o.position = F.viewProjection * float4(p, 1.0);
-        o.alpha = pow(edge, 0.6) * P.fillStrength + P.fillBase;
+        // on a dark window a light fill turns the shell into a milky disc: keep it faint and dark blue there
+        o.alpha = (pow(edge, 0.6) * P.fillStrength + P.fillBase) * (F.dark > 0.5 ? 0.25 : 1.0);
+        o.dark = F.dark;
         return o;
     }
     fragment float4 orbFillFragment(FillOut in [[stage_in]]) {
-        return float4(linearFromSRGB(float3(0xCF, 0xE2, 0xFF) / 255.0) * in.alpha, in.alpha);
+        float3 color = in.dark > 0.5 ? linearFromSRGB(float3(0x2F, 0x4E, 0x86) / 255.0) : linearFromSRGB(float3(0xCF, 0xE2, 0xFF) / 255.0);
+        return float4(color * in.alpha, in.alpha);
     }
 
     // the level ring: dots up to the level (deep blue to cyan), faint dots after it, a softly pulsing tip
