@@ -19,6 +19,8 @@
 		AA000001000000000000000A /* MainWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000000A /* MainWorkspaceView.swift */; };
 		AA0000010000000000000013 /* DotOrbRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000013 /* DotOrbRenderer.swift */; };
 		AA0000010000000000000014 /* DotOrbView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000014 /* DotOrbView.swift */; };
+		AA0000010000000000000015 /* OrbFieldRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000015 /* OrbFieldRenderer.swift */; };
+		AA0000010000000000000016 /* OrbExplorerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000016 /* OrbExplorerView.swift */; };
 		AA000001000000000000000B /* SectrCore in Frameworks */ = {isa = PBXBuildFile; productRef = DD0000010000000000000001 /* SectrCore */; };
 		AA000001000000000000000C /* SnapshotDiffView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000000D /* SnapshotDiffView.swift */; };
 		AA000001000000000000000D /* DevBloatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000000E /* DevBloatView.swift */; };
@@ -37,6 +39,8 @@
 		AA000002000000000000000A /* MainWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000000A /* MainWorkspaceView.swift */; };
 		AA0000020000000000000013 /* DotOrbRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000013 /* DotOrbRenderer.swift */; };
 		AA0000020000000000000014 /* DotOrbView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000014 /* DotOrbView.swift */; };
+		AA0000020000000000000015 /* OrbFieldRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000015 /* OrbFieldRenderer.swift */; };
+		AA0000020000000000000016 /* OrbExplorerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000016 /* OrbExplorerView.swift */; };
 		AA000002000000000000000B /* SectrCore in Frameworks */ = {isa = PBXBuildFile; productRef = DD0000010000000000000002 /* SectrCore */; };
 		AA000002000000000000000C /* SnapshotDiffView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000000D /* SnapshotDiffView.swift */; };
 		AA000002000000000000000D /* DevBloatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000000E /* DevBloatView.swift */; };
@@ -59,6 +63,8 @@
 		BB000001000000000000000A /* MainWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainWorkspaceView.swift; sourceTree = "<group>"; };
 		BB0000010000000000000013 /* DotOrbRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DotOrbRenderer.swift; sourceTree = "<group>"; };
 		BB0000010000000000000014 /* DotOrbView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DotOrbView.swift; sourceTree = "<group>"; };
+		BB0000010000000000000015 /* OrbFieldRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrbFieldRenderer.swift; sourceTree = "<group>"; };
+		BB0000010000000000000016 /* OrbExplorerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrbExplorerView.swift; sourceTree = "<group>"; };
 		BB000001000000000000000B /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		BB000001000000000000000C /* Sectr.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Sectr.entitlements; sourceTree = "<group>"; };
 		BB000001000000000000000D /* SnapshotDiffView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnapshotDiffView.swift; sourceTree = "<group>"; };
@@ -154,6 +160,8 @@
 			children = (
 				BB0000010000000000000013 /* DotOrbRenderer.swift */,
 				BB0000010000000000000014 /* DotOrbView.swift */,
+				BB0000010000000000000015 /* OrbFieldRenderer.swift */,
+				BB0000010000000000000016 /* OrbExplorerView.swift */,
 			);
 			path = Orb;
 			sourceTree = "<group>";
@@ -293,6 +301,8 @@
 				AA000001000000000000000A /* MainWorkspaceView.swift in Sources */,
 				AA0000010000000000000013 /* DotOrbRenderer.swift in Sources */,
 				AA0000010000000000000014 /* DotOrbView.swift in Sources */,
+				AA0000010000000000000015 /* OrbFieldRenderer.swift in Sources */,
+				AA0000010000000000000016 /* OrbExplorerView.swift in Sources */,
 				AA000001000000000000000C /* SnapshotDiffView.swift in Sources */,
 				AA000001000000000000000D /* DevBloatView.swift in Sources */,
 				AA000001000000000000000E /* CloudSourcesView.swift in Sources */,
@@ -316,6 +326,8 @@
 				AA000002000000000000000A /* MainWorkspaceView.swift in Sources */,
 				AA0000020000000000000013 /* DotOrbRenderer.swift in Sources */,
 				AA0000020000000000000014 /* DotOrbView.swift in Sources */,
+				AA0000020000000000000015 /* OrbFieldRenderer.swift in Sources */,
+				AA0000020000000000000016 /* OrbExplorerView.swift in Sources */,
 				AA000002000000000000000C /* SnapshotDiffView.swift in Sources */,
 				AA000002000000000000000D /* DevBloatView.swift in Sources */,
 				AA000002000000000000000E /* CloudSourcesView.swift in Sources */,

@@ -40,8 +40,12 @@ public struct MainWorkspaceView: View {
                     chartArea
                         .frame(minWidth: 440, maxWidth: .infinity, maxHeight: .infinity)
 
-                    SidebarListView(model: model)
-                        .frame(minWidth: 300, idealWidth: 340, maxWidth: 460, maxHeight: .infinity)
+                    VStack(spacing: 0) {
+                        diskOrbCard
+                        Divider()
+                        SidebarListView(model: model)
+                    }
+                    .frame(minWidth: 300, idealWidth: 340, maxWidth: 460, maxHeight: .infinity)
                 }
             case .snapshots:
                 SnapshotDiffView(model: model)
@@ -58,8 +62,12 @@ public struct MainWorkspaceView: View {
                         chartArea
                             .frame(minWidth: 440, maxWidth: .infinity, maxHeight: .infinity)
 
-                        SidebarListView(model: model)
-                            .frame(minWidth: 300, idealWidth: 340, maxWidth: 460, maxHeight: .infinity)
+                        VStack(spacing: 0) {
+                            diskOrbCard
+                            Divider()
+                            SidebarListView(model: model)
+                        }
+                        .frame(minWidth: 300, idealWidth: 340, maxWidth: 460, maxHeight: .infinity)
                     }
                 }
             }
@@ -275,6 +283,17 @@ public struct MainWorkspaceView: View {
 
                 Group {
                     switch model.chartMode {
+                    case .orbs:
+                        OrbExplorerView(
+                            tree: tree,
+                            zoomRoot: zoomRoot,
+                            colorMode: model.colorMode,
+                            showLogicalSizes: model.showLogicalSizes,
+                            onSelect: { model.selectedRef = $0 },
+                            onDrillDown: { model.drillDown(to: $0) },
+                            onStepUp: { model.stepUp() },
+                            onStage: { model.addToReviewList($0) }
+                        )
                     case .sunburst:
                         SunburstCanvasView(
                             tree: tree,
@@ -353,6 +372,30 @@ public struct MainWorkspaceView: View {
     }
 
     // MARK: - Orb
+
+    /// The orb beside the results: how full the startup disk is, live.
+    private var diskOrbCard: some View {
+        HStack(spacing: 14) {
+            DotOrbView(mood: orbMood, level: diskUsedFraction)
+                .frame(width: 112, height: 112)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Startup disk")
+                    .font(.headline)
+                if let cap = diskCapacity, let used = diskUsedFraction {
+                    Text("\(Int((used * 100).rounded())) % used")
+                        .font(.title3.weight(.semibold).monospacedDigit())
+                    Text("\(SizeFormatter.string(fromBytes: cap.availableBytes)) available of \(SizeFormatter.string(fromBytes: cap.totalBytes))")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .accessibilityElement(children: .combine)
+    }
 
     private var diskUsedFraction: Double? {
         guard let cap = diskCapacity, cap.totalBytes > 0 else { return nil }

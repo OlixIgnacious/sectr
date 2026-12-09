@@ -1,0 +1,686 @@
+import AppKit
+import MetalKit
+import QuartzCore
+import SectrCore
+import SwiftUI
+
+// MARK: - What the explorer shows
+
+/// One child of the folder being explored: an orb of its own, and a coloured sector on the parent orb.
+struct OrbExplorerItem: Equatable {
+    enum Key: Hashable { case node(NodeRef), others }
+
+    let key: Key
+    let ref: NodeRef?
+    let name: String
+    let size: UInt64
+    let share: Double
+    let isDirectory: Bool
+    let isVirtual: Bool
+    /// Linear RGB for the renderer, and the same colour for the list swatch.
+    let color: SIMD3<Float>
+}
+
+/// The folder being explored and its biggest children (the rest gathered into one "N more" item).
+struct OrbExplorerFolder: Equatable {
+    let ref: NodeRef
+    let name: String
+    let size: UInt64
+    let children: [OrbExplorerItem]
+    let isSummary: Bool
+
+    static let maxChildren = 8
+    /// Distinct hues of similar lightness so the sectors can be told apart; grey for "N more".
+    static let palette: [UInt32] = [0x2F6FE0, 0x1DAFC9, 0x7A5AF8, 0x22A77A, 0xE0952B, 0xD9539A, 0x5B8DEF, 0x0E9BD8]
+    static let othersColor: UInt32 = 0x9AA3B5
+
+    @MainActor
+    static func build(tree: FileTree, zoomRoot: NodeRef, colorMode: ChartColorMode, showLogicalSizes: Bool) -> OrbExplorerFolder {
+        func sizeOf(_ ref: NodeRef) -> UInt64 { showLogicalSizes ? tree.logicalSize(of: ref) : tree.allocatedSize(of: ref) }
+        let kids = tree.children(of: zoomRoot)
+            .map { (ref: $0, size: sizeOf($0)) }
+            .filter { $0.size > 0 }
+            .sorted { $0.size > $1.size }
+        let total = Double(max(1, kids.reduce(UInt64(0)) { $0 &+ $1.size }))
+        let shown = kids.count > maxChildren + 1 ? Array(kids.prefix(maxChildren)) : kids
+        var items: [OrbExplorerItem] = shown.enumerated().map { index, kid in
+            let node = tree.node(at: kid.ref)
+            let share = Double(kid.size) / total
+            let color: SIMD3<Float>
+            switch colorMode {
+            case .age, .status:      // these modes carry meaning: use the charts' own colours
+                color = linearRGB(ChartPalette.color(depth: 0, siblingIndex: index, angleFraction: 0, mode: colorMode,
+                                                     flags: node?.flags ?? [], modTime: node?.modTime ?? 0, isOther: false))
+            case .tonal, .spectrum:
+                color = linearRGB(palette[index % palette.count])
+            }
+            return OrbExplorerItem(key: .node(kid.ref), ref: kid.ref, name: tree.name(of: kid.ref), size: kid.size, share: share,
+                                   isDirectory: node?.isDirectory ?? false, isVirtual: node?.isVirtual ?? false, color: color)
+        }
+        if shown.count < kids.count {
+            let rest = kids.dropFirst(shown.count)
+            let size = rest.reduce(UInt64(0)) { $0 &+ $1.size }
+            items.append(OrbExplorerItem(key: .others, ref: nil, name: "\(rest.count) more", size: size, share: Double(size) / total,
+                                         isDirectory: false, isVirtual: true, color: linearRGB(othersColor)))
+        }
+        return OrbExplorerFolder(ref: zoomRoot, name: tree.name(of: zoomRoot), size: sizeOf(zoomRoot), children: items,
+                                 isSummary: tree.metadata.isSummary)
+    }
+
+    static func linearRGB(_ hex: UInt32) -> SIMD3<Float> {
+        SIMD3(Float((hex >> 16) & 255), Float((hex >> 8) & 255), Float(hex & 255)).map { linear($0 / 255) }
+    }
+
+    @MainActor
+    static func linearRGB(_ color: Color) -> SIMD3<Float> {
+        let c = NSColor(color).usingColorSpace(.sRGB) ?? .gray
+        return SIMD3(linear(Float(c.redComponent)), linear(Float(c.greenComponent)), linear(Float(c.blueComponent)))
+    }
+
+    static func linear(_ c: Float) -> Float { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+}
+
+private extension SIMD3 where Scalar == Float {
+    func map(_ f: (Float) -> Float) -> SIMD3<Float> { SIMD3(f(x), f(y), f(z)) }
+}
+
+// MARK: - SwiftUI
+
+/// The Storage tab's orb chart: the folder is a big orb whose coloured sectors are its children; each child
+/// also buds out as its own orb around it. Click an orb or a sector to open it; Esc or Up goes back.
+struct OrbExplorerView: View {
+    let tree: FileTree
+    let zoomRoot: NodeRef
+    let colorMode: ChartColorMode
+    let showLogicalSizes: Bool
+    let onSelect: (NodeRef) -> Void
+    let onDrillDown: (NodeRef) -> Void
+    let onStepUp: () -> Void
+    let onStage: (NodeRef) -> Void
+
+    var body: some View {
+        let folder = OrbExplorerFolder.build(tree: tree, zoomRoot: zoomRoot, colorMode: colorMode, showLogicalSizes: showLogicalSizes)
+        OrbExplorerRepresentable(
+            folder: folder,
+            actions: OrbExplorerActions(
+                open: { item in
+                    guard let ref = item.ref else { return }
+                    if item.isDirectory { onDrillDown(ref) } else { onSelect(ref) }
+                },
+                stepUp: onStepUp,
+                stage: onStage,
+                reveal: { FileActions.revealInFinder(path: tree.fullDiskPath(for: $0)) },
+                copyPath: { FileActions.copyToPasteboard(tree.displayPath(for: $0)) }
+            )
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(folder.name), \(SizeFormatter.string(fromBytes: folder.size))")
+        .accessibilityChildren {
+            Button("\(folder.name), \(SizeFormatter.string(fromBytes: folder.size)), Step Up") { onStepUp() }
+            ForEach(Array(folder.children.enumerated()), id: \.offset) { _, item in
+                Button("\(item.name), \(SizeFormatter.string(fromBytes: item.size)), \(Int((item.share * 100).rounded())) percent") {
+                    guard let ref = item.ref else { return }
+                    if item.isDirectory { onDrillDown(ref) } else { onSelect(ref) }
+                }
+            }
+        }
+    }
+}
+
+struct OrbExplorerActions {
+    let open: (OrbExplorerItem) -> Void
+    let stepUp: () -> Void
+    let stage: (NodeRef) -> Void
+    let reveal: (NodeRef) -> Void
+    let copyPath: (NodeRef) -> Void
+}
+
+private struct OrbExplorerRepresentable: NSViewRepresentable {
+    let folder: OrbExplorerFolder
+    let actions: OrbExplorerActions
+
+    func makeNSView(context: Context) -> OrbExplorerNSView { OrbExplorerNSView() }
+
+    func updateNSView(_ view: OrbExplorerNSView, context: Context) {
+        view.actions = actions
+        view.show(folder)
+    }
+
+    static func dismantleNSView(_ view: OrbExplorerNSView, coordinator: ()) { view.stop() }
+}
+
+// MARK: - The view: layout, animation, interaction
+
+/// One orb on stage, with springs toward its target position, size and visibility.
+@MainActor
+private final class StageOrb {
+    enum Role { case parent, child, leaving }
+
+    var role: Role
+    var item: OrbExplorerItem?
+    var key: OrbExplorerItem.Key
+    var index = 0
+    var x: Float = 0, y: Float = 0, r: Float = 0
+    var vx: Float = 0, vy: Float = 0, vr: Float = 0
+    var tx: Float = 0, ty: Float = 0, tr: Float = 0
+    var alpha: Float = 0, targetAlpha: Float = 1
+    var gather: Float = 0, targetGather: Float = 0
+    var delay: Float = 0
+    let seed = SIMD3<Float>(.random(in: 0...40), .random(in: 0...40), .random(in: 0...40))
+    let phase = Float.random(in: 0..<15)
+    let spinStart = Float.random(in: 0..<6)
+    var spin: Float = 0
+    let label = CATextLayer()
+    /// The label's text aligned left, centred and right, and its size.
+    var labelText: [NSAttributedString] = []
+    var labelSize = CGSize.zero
+    /// Which of `labelText` the layer shows now (-1: none yet), so it is set only when it changes.
+    var shownLabel = -1
+
+    init(role: Role, key: OrbExplorerItem.Key, item: OrbExplorerItem?) {
+        self.role = role
+        self.key = key
+        self.item = item
+        label.alignmentMode = .center
+        label.isWrapped = false
+        label.actions = ["position": NSNull(), "bounds": NSNull(), "contents": NSNull(), "opacity": NSNull()]
+    }
+
+    var isSettled: Bool {
+        delay <= 0 && abs(tx - x) < 0.3 && abs(ty - y) < 0.3 && abs(tr - r) < 0.3 && abs(targetAlpha - alpha) < 0.01
+            && abs(targetGather - gather) < 0.01
+    }
+
+    func step(_ dt: Float) {
+        if delay > 0 { delay -= dt; return }
+        func spring(_ v: inout Float, _ p: inout Float, _ target: Float, _ k: Float, _ d: Float) {
+            v += (k * (target - p) - d * v) * dt
+            p += v * dt
+        }
+        spring(&vx, &x, tx, 120, 18)
+        spring(&vy, &y, ty, 120, 18)
+        spring(&vr, &r, tr, 90, 15)
+        alpha += (targetAlpha - alpha) * min(1, dt * 6)
+        gather += (targetGather - gather) * min(1, dt * 5)
+    }
+
+    func snap() {
+        delay = 0; x = tx; y = ty; r = tr; vx = 0; vy = 0; vr = 0; alpha = targetAlpha; gather = targetGather
+    }
+}
+
+@MainActor
+final class OrbExplorerNSView: NSView, MTKViewDelegate {
+    var actions: OrbExplorerActions?
+
+    private let metalView = MTKView(frame: .zero, device: MTLCreateSystemDefaultDevice())
+    private let labelLayer = CALayer()
+    private var renderer: OrbFieldRenderer?
+    private var folder: OrbExplorerFolder?
+    private var parent: StageOrb?
+    private var children: [StageOrb] = []
+    private var leaving: [StageOrb] = []
+    private var hot = -1
+    private var clock: Double = 0
+    private var lastFrame = CACurrentMediaTime()
+    private var isOnScreen = false
+    private let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    private var trackingArea: NSTrackingArea?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        metalView.colorPixelFormat = .bgra8Unorm_srgb
+        metalView.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        metalView.layer?.isOpaque = false
+        metalView.autoresizingMask = [.width, .height]
+        metalView.frame = bounds
+        metalView.delegate = self
+        if let device = metalView.device { renderer = OrbFieldRenderer(device: device, pixelFormat: metalView.colorPixelFormat) }
+        addSubview(metalView)
+        layer?.addSublayer(labelLayer)
+        labelLayer.actions = ["sublayers": NSNull()]
+        configureFrameRate(animating: true)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+
+    func stop() {
+        metalView.isPaused = true
+        metalView.delegate = nil
+    }
+
+    // MARK: Folder changes
+
+    func show(_ next: OrbExplorerFolder) {
+        guard next != folder else { return }
+        let previous = folder
+        folder = next
+        let center = stageCenter
+        let oldParent = parent
+
+        if let previous, previous.ref == next.ref, parent != nil, Self.onlySmallChanges(from: previous, to: next) {
+            // Same folder, sizes moved a little (live file changes): keep every orb where it is, update the numbers.
+            for orb in children { if let item = next.children.first(where: { $0.key == orb.key }) { orb.item = item } }
+            refreshLabelText()
+            wake()
+            return
+        } else if let previous, previous.ref == next.ref, let oldParent {
+            // Same folder, new sizes or colours: keep the orbs that are still there.
+            oldParent.item = nil
+            layOut(keeping: oldParent)
+        } else if let promoted = children.first(where: { $0.key == .node(next.ref) }) {
+            // Opened a child: it becomes the parent; the rest fall back into the old parent and fade.
+            for orb in children where orb !== promoted { retire(orb, into: oldParent.map { ($0.tx, $0.ty) }) }
+            if let oldParent { retire(oldParent, into: nil) }
+            children.removeAll()
+            promoted.role = .parent
+            layOut(keeping: promoted)
+        } else if let previous, next.children.contains(where: { $0.key == .node(previous.ref) }), let oldParent {
+            // Went up: the old parent shrinks back into its slot as a child of the new folder.
+            for orb in children { retire(orb, into: (oldParent.tx, oldParent.ty)) }
+            children = [oldParent]
+            oldParent.role = .child
+            let fresh = StageOrb(role: .parent, key: .node(next.ref), item: nil)
+            fresh.x = center.x; fresh.y = center.y; fresh.r = 10; fresh.gather = 0.8
+            layOut(keeping: fresh)
+        } else {
+            // Somewhere else entirely: let everything go and grow the new folder in place.
+            for orb in children { retire(orb, into: nil) }
+            if let oldParent { retire(oldParent, into: nil) }
+            children.removeAll()
+            let fresh = StageOrb(role: .parent, key: .node(next.ref), item: nil)
+            fresh.x = center.x; fresh.y = center.y; fresh.r = 10; fresh.gather = 0.8
+            layOut(keeping: fresh)
+        }
+        hot = -1
+        rebuildLabels()
+        wake()
+    }
+
+    /// Same children in the same order, each within 5 % of its old size, same colours.
+    private static func onlySmallChanges(from old: OrbExplorerFolder, to new: OrbExplorerFolder) -> Bool {
+        guard old.children.count == new.children.count else { return false }
+        return zip(old.children, new.children).allSatisfy { a, b in
+            a.key == b.key && a.color == b.color && abs(Double(a.size) - Double(b.size)) <= max(Double(a.size) * 0.05, 1)
+        }
+    }
+
+    private func retire(_ orb: StageOrb, into point: (Float, Float)?) {
+        orb.role = .leaving
+        if let point { orb.tx = point.0; orb.ty = point.1 }
+        orb.tr = 0
+        orb.targetAlpha = 0
+        orb.targetGather = 0.9
+        leaving.append(orb)
+    }
+
+    private var stageCenter: (x: Float, y: Float) { (Float(bounds.midX), Float(bounds.midY)) }
+
+    /// Puts `newParent` in the middle and the folder's children around it, all the way round, balanced:
+    /// the biggest children go roughly opposite each other, then the gaps are evened out so nothing overlaps.
+    private func layOut(keeping newParent: StageOrb) {
+        guard let folder else { return }
+        let w = Float(bounds.width), h = Float(bounds.height)
+        guard w > 40, h > 40 else { parent = newParent; return }
+        let center = stageCenter
+        let items = folder.children
+        let placement = OrbLayout.place(sizes: items.map { Float($0.size) }, width: w, height: h)
+        let big = placement.parentRadius
+        parent = newParent
+        newParent.role = .parent
+        newParent.key = .node(folder.ref)
+        newParent.tx = center.x; newParent.ty = center.y; newParent.tr = big
+        newParent.targetAlpha = 1; newParent.targetGather = 0
+
+        var next: [StageOrb] = []
+        for (i, item) in items.enumerated() {
+            let slot = placement.children[i]
+            let a = atan2(slot.y, slot.x)
+            let target = (x: center.x + slot.x, y: center.y + slot.y)
+            let r = slot.radius
+            let orb: StageOrb
+            if let existing = children.first(where: { $0.key == item.key }) {
+                orb = existing
+            } else {
+                orb = StageOrb(role: .child, key: item.key, item: item)
+                // buds out of the parent on the side it is heading for
+                orb.x = center.x + cos(a) * big * 0.55; orb.y = center.y + sin(a) * big * 0.55
+                orb.r = 4; orb.alpha = 0; orb.gather = 0.9
+                orb.delay = 0.3 + Float(next.count) * 0.07
+            }
+            orb.role = .child
+            orb.item = item
+            orb.index = i
+            orb.tx = target.x; orb.ty = target.y; orb.tr = r
+            orb.targetAlpha = 1; orb.targetGather = 0
+            next.append(orb)
+        }
+        for orb in children where !next.contains(where: { $0 === orb }) { retire(orb, into: (center.x, center.y)) }
+        children = next
+        if reduceMotion { ([newParent] + children).forEach { $0.snap() } }
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        labelLayer.frame = bounds
+        if let parent { layOut(keeping: parent); rebuildLabels() }
+        wake()
+    }
+
+    // MARK: Labels
+
+    private func rebuildLabels() {
+        labelLayer.sublayers = nil
+        for orb in ([parent].compactMap { $0 } + children) { labelLayer.addSublayer(orb.label) }
+        refreshLabelText()
+    }
+
+    private func refreshLabelText() {
+        let scale = window?.backingScaleFactor ?? 2
+        // resolve the label colours for the current light/dark appearance (layers don't re-resolve dynamic colours)
+        var primary = NSColor.black, secondary = NSColor.darkGray, halo = NSColor.white
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            primary = NSColor.labelColor.usingColorSpace(.sRGB) ?? .black
+            secondary = NSColor.secondaryLabelColor.usingColorSpace(.sRGB) ?? .darkGray
+            halo = NSColor.windowBackgroundColor.usingColorSpace(.sRGB) ?? .white
+        }
+        do {
+            func fill(_ orb: StageOrb, _ title: String, _ detail: String, big: Bool) {
+                orb.labelText = [NSTextAlignment.left, .center, .right].map {
+                    Self.text(title, detail, big: big, alignment: $0, primary: primary, secondary: secondary)
+                }
+                let measured = orb.labelText[1].boundingRect(with: CGSize(width: 220, height: 80), options: [.usesLineFragmentOrigin])
+                orb.labelSize = CGSize(width: min(220, ceil(measured.width) + 4), height: ceil(measured.height) + 2)
+                orb.label.string = orb.labelText[1]
+                orb.shownLabel = 1
+                orb.label.contentsScale = scale
+            }
+            if let parent, let folder {
+                fill(parent, folder.name, SizeFormatter.string(fromBytes: folder.size), big: true)
+                // the folder's name sits in the middle of its orb, with a soft halo so the dots behind don't fight it
+                parent.label.shadowColor = halo.cgColor
+                parent.label.shadowOpacity = 1
+                parent.label.shadowRadius = 4
+                parent.label.shadowOffset = .zero
+            }
+            for orb in children {
+                guard let item = orb.item else { continue }
+                fill(orb, item.name, "\(SizeFormatter.string(fromBytes: item.size)) · \(Int((item.share * 100).rounded())) %", big: false)
+            }
+        }
+    }
+
+    private static func text(_ title: String, _ detail: String, big: Bool, alignment: NSTextAlignment,
+                             primary: NSColor, secondary: NSColor) -> NSAttributedString {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = alignment
+        paragraph.lineBreakMode = .byTruncatingMiddle
+        let out = NSMutableAttributedString(string: title + "\n", attributes: [
+            .font: NSFont.systemFont(ofSize: big ? 14 : 12, weight: .semibold), .foregroundColor: primary, .paragraphStyle: paragraph])
+        out.append(NSAttributedString(string: detail, attributes: [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: big ? 12 : 11, weight: .regular), .foregroundColor: secondary,
+            .paragraphStyle: paragraph]))
+        return out
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshLabelText()
+    }
+
+    /// Puts each label beside its orb where it touches no orb, no other label and stays in view: the side facing
+    /// away from the parent first, then the others. The folder's own name sits in the middle of its orb.
+    private func placeLabels() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        let view = bounds.insetBy(dx: 4, dy: 4)
+        let center = stageCenter
+        var circles: [(CGPoint, CGFloat)] = []
+        if let parent { circles.append((CGPoint(x: CGFloat(parent.x), y: CGFloat(parent.y)), CGFloat(parent.r) + 4)) }
+        for orb in children where orb.delay <= 0 { circles.append((CGPoint(x: CGFloat(orb.x), y: CGFloat(orb.y)), CGFloat(orb.r) + 4)) }
+        var taken: [CGRect] = []
+
+        if let parent {
+            let size = parent.labelSize
+            let frame = CGRect(x: CGFloat(parent.x) - size.width / 2, y: CGFloat(parent.y) - size.height / 2, width: size.width, height: size.height)
+            parent.label.frame = frame
+            parent.label.opacity = parent.alpha > 0.5 ? 1 : parent.alpha
+            taken.append(frame)
+        }
+
+        func intersects(_ rect: CGRect, circle: (CGPoint, CGFloat)) -> Bool {
+            let nx = min(max(circle.0.x, rect.minX), rect.maxX), ny = min(max(circle.0.y, rect.minY), rect.maxY)
+            return hypot(circle.0.x - nx, circle.0.y - ny) < circle.1
+        }
+
+        enum Side { case right, left, above, below }
+        for orb in children.sorted(by: { $0.r > $1.r }) {
+            guard !orb.labelText.isEmpty else { continue }
+            let c = CGPoint(x: CGFloat(orb.x), y: CGFloat(orb.y)), r = CGFloat(orb.r), size = orb.labelSize
+            let dx = c.x - CGFloat(center.x), dy = c.y - CGFloat(center.y)
+            let outward: Side = abs(dx) > abs(dy) * 0.8 ? (dx > 0 ? .right : .left) : (dy > 0 ? .below : .above)
+            let order: [Side] = {
+                switch outward {
+                case .right: return [.right, dy > 0 ? .below : .above, dy > 0 ? .above : .below, .left]
+                case .left: return [.left, dy > 0 ? .below : .above, dy > 0 ? .above : .below, .right]
+                case .above: return [.above, dx > 0 ? .right : .left, dx > 0 ? .left : .right, .below]
+                case .below: return [.below, dx > 0 ? .right : .left, dx > 0 ? .left : .right, .above]
+                }
+            }()
+            func frame(_ side: Side) -> CGRect {
+                switch side {
+                case .right: return CGRect(x: c.x + r + 8, y: c.y - size.height / 2, width: size.width, height: size.height)
+                case .left: return CGRect(x: c.x - r - 8 - size.width, y: c.y - size.height / 2, width: size.width, height: size.height)
+                case .above: return CGRect(x: c.x - size.width / 2, y: c.y - r - 6 - size.height, width: size.width, height: size.height)
+                case .below: return CGRect(x: c.x - size.width / 2, y: c.y + r + 6, width: size.width, height: size.height)
+                }
+            }
+            var chosen = order[0]
+            for side in order {
+                let f = frame(side)
+                let clear = view.contains(f) && !taken.contains(where: { $0.intersects(f) })
+                    && !circles.contains(where: { !($0.0 == c) && intersects(f, circle: $0) })
+                if clear { chosen = side; break }
+            }
+            let f = frame(chosen)
+            let wanted = chosen == .right ? 0 : chosen == .left ? 2 : 1
+            if orb.shownLabel != wanted { orb.label.string = orb.labelText[wanted]; orb.shownLabel = wanted }
+            orb.label.frame = f
+            orb.label.opacity = orb.delay > 0 ? 0 : min(1, orb.alpha) * (hot >= 0 && hot != orb.index ? 0.5 : 1)
+            taken.append(f)
+        }
+    }
+
+    // MARK: Interaction
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea { removeTrackingArea(trackingArea) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    /// The child under a point: its own orb, or its sector on the parent (undoing the parent's tilt and turn).
+    private func hit(_ point: NSPoint) -> Int? {
+        let px = Float(point.x), py = Float(point.y)
+        for orb in children.reversed() where orb.delay <= 0 && orb.alpha > 0.5 {
+            if hypot(px - orb.x, py - orb.y) < orb.r * 0.95 { return orb.index }
+        }
+        guard let parent, let folder, parent.alpha > 0.5 else { return nil }
+        let dx = (px - parent.x) / parent.r, dz = -(py - parent.y) / parent.r
+        let rr = dx * dx + dz * dz
+        guard rr < 0.95 else { return nil }
+        var v = SIMD3<Float>(dx, -sqrt(1 - rr), dz)
+        let c1 = cos(Float(-0.38)), s1 = sin(Float(-0.38))
+        v = SIMD3(v.x, v.y * c1 - v.z * s1, v.y * s1 + v.z * c1)
+        let c2 = cos(-parent.spin), s2 = sin(-parent.spin)
+        v = SIMD3(v.x * c2 - v.y * s2, v.x * s2 + v.y * c2, v.z)
+        var f = atan2(v.y, v.x) / (2 * .pi)
+        if f < 0 { f += 1 }
+        let total = Float(folder.children.reduce(UInt64(0)) { $0 &+ $1.size })
+        var acc: Float = 0
+        for (i, item) in folder.children.enumerated() {
+            acc += Float(item.size) / max(total, 1)
+            if f < acc { return i }
+        }
+        return nil
+    }
+
+    private func item(at index: Int?) -> OrbExplorerItem? {
+        guard let index, let folder, folder.children.indices.contains(index) else { return nil }
+        return folder.children[index]
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let index = hit(convert(event.locationInWindow, from: nil)) ?? -1
+        if index != hot { hot = index; wake() }
+        let item = item(at: index)
+        (item?.isDirectory == true || (item != nil && item?.ref != nil) ? NSCursor.pointingHand : NSCursor.arrow).set()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if hot != -1 { hot = -1; wake() }
+        NSCursor.arrow.set()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if let item = item(at: hit(convert(event.locationInWindow, from: nil))) { actions?.open(item) }
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 { actions?.stepUp() } else { super.keyDown(with: event) }   // Esc goes up
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard let item = item(at: hit(convert(event.locationInWindow, from: nil))), let ref = item.ref, let actions else { return nil }
+        let menu = NSMenu()
+        if item.isDirectory { menu.addItem(ClosureMenuItem("Zoom In") { actions.open(item) }) }
+        if !item.isVirtual {
+            let stage = ClosureMenuItem("Add to Review List") { actions.stage(ref) }
+            stage.isEnabled = !(folder?.isSummary ?? true)
+            menu.addItem(stage)
+            menu.addItem(ClosureMenuItem("Reveal in Finder") { actions.reveal(ref) })
+            menu.addItem(ClosureMenuItem("Copy Path") { actions.copyPath(ref) })
+        }
+        menu.autoenablesItems = false
+        return menu.items.isEmpty ? nil : menu
+    }
+
+    // MARK: Rendering
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: nil)
+        guard let window else { isOnScreen = false; metalView.isPaused = true; return }
+        NotificationCenter.default.addObserver(self, selector: #selector(occlusionChanged),
+                                               name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        isOnScreen = window.occlusionState.contains(.visible)
+        refreshLabelText()
+        wake()
+    }
+
+    @objc private func occlusionChanged(_ note: Notification) {
+        isOnScreen = window?.occlusionState.contains(.visible) ?? false
+        wake()
+    }
+
+    /// Runs the render loop: 60 fps while orbs are moving, 30 when settled, paused while hidden.
+    /// With Reduce Motion, orbs jump to their places and the picture is redrawn only on change.
+    private func wake() {
+        if reduceMotion {
+            metalView.enableSetNeedsDisplay = true
+            metalView.isPaused = true
+            metalView.needsDisplay = true
+            placeLabels()
+            return
+        }
+        if metalView.isPaused && isOnScreen { lastFrame = CACurrentMediaTime() }
+        metalView.isPaused = !isOnScreen
+        configureFrameRate(animating: true)
+    }
+
+    private func configureFrameRate(animating: Bool) {
+        let fps = animating ? 60 : 30
+        if metalView.preferredFramesPerSecond != fps { metalView.preferredFramesPerSecond = fps }
+    }
+
+    nonisolated func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
+
+    nonisolated func draw(in view: MTKView) {
+        MainActor.assumeIsolated { renderFrame() }
+    }
+
+    private func renderFrame() {
+        guard let renderer, let pass = metalView.currentRenderPassDescriptor, let drawable = metalView.currentDrawable,
+              let commandBuffer = renderer.makeCommandBuffer() else { return }
+        let now = CACurrentMediaTime()
+        let dt = reduceMotion ? 0 : Float(min(0.05, now - lastFrame))
+        lastFrame = now
+        clock += Double(dt)
+
+        let everyone = ([parent].compactMap { $0 }) + children + leaving
+        everyone.forEach { $0.step(dt) }
+        leaving.removeAll { $0.alpha < 0.02 }
+        configureFrameRate(animating: !everyone.allSatisfy(\.isSettled))
+
+        var instances: [OrbFieldInstance] = []
+        func add(_ orb: StageOrb) {
+            guard orb.delay <= 0 else { return }
+            let isParent = orb.role == .parent
+            orb.spin = orb.spinStart + Float(clock) * (isParent ? 0.12 : 0.2)
+            var instance = OrbFieldInstance(center: SIMD2(orb.x, orb.y), radius: orb.r, alpha: orb.alpha, gather: orb.gather,
+                                            phase: orb.phase, spin: orb.spin, foldScale: isParent ? 0.7 : 0.45, seed: orb.seed)
+            if isParent, let folder {
+                var acc: Float = 0
+                let total = Float(max(1, folder.children.reduce(UInt64(0)) { $0 &+ $1.size }))
+                instance.sectorEnds = folder.children.map { acc += Float($0.size) / total; return acc }
+                instance.sectorColors = folder.children.map(\.color)
+                instance.hotSector = hot
+            } else {
+                instance.tint = orb.item?.color
+                let isHot = hot == orb.index && orb.role == .child
+                instance.tintAmount = isHot ? 0.85 : 0.6
+                if hot >= 0 && !isHot && orb.role == .child { instance.alpha *= 0.45 }
+            }
+            instances.append(instance)
+        }
+        leaving.forEach(add)
+        if let parent { add(parent) }
+        children.forEach(add)
+
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        renderer.encode(into: commandBuffer, pass: pass, drawableSize: metalView.drawableSize,
+                        scale: Float(metalView.drawableSize.width / max(bounds.width, 1)), time: clock, dark: dark, orbs: instances)
+        commandBuffer.present(drawable)
+        commandBuffer.commit()
+        placeLabels()
+    }
+}
+
+/// A menu item that runs a closure.
+private final class ClosureMenuItem: NSMenuItem {
+    private let handler: () -> Void
+
+    init(_ title: String, handler: @escaping () -> Void) {
+        self.handler = handler
+        super.init(title: title, action: #selector(fire), keyEquivalent: "")
+        target = self
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    @objc private func fire() { handler() }
+}
