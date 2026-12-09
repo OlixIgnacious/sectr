@@ -21,6 +21,7 @@
 		AA0000010000000000000014 /* DotOrbView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000014 /* DotOrbView.swift */; };
 		AA0000010000000000000015 /* OrbFieldRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000015 /* OrbFieldRenderer.swift */; };
 		AA0000010000000000000016 /* OrbExplorerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000016 /* OrbExplorerView.swift */; };
+		AA0000010000000000000017 /* GlassCompat.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000017 /* GlassCompat.swift */; };
 		AA000001000000000000000B /* SectrCore in Frameworks */ = {isa = PBXBuildFile; productRef = DD0000010000000000000001 /* SectrCore */; };
 		AA000001000000000000000C /* SnapshotDiffView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000000D /* SnapshotDiffView.swift */; };
 		AA000001000000000000000D /* DevBloatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000000E /* DevBloatView.swift */; };
@@ -41,6 +42,7 @@
 		AA0000020000000000000014 /* DotOrbView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000014 /* DotOrbView.swift */; };
 		AA0000020000000000000015 /* OrbFieldRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000015 /* OrbFieldRenderer.swift */; };
 		AA0000020000000000000016 /* OrbExplorerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000016 /* OrbExplorerView.swift */; };
+		AA0000020000000000000017 /* GlassCompat.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000017 /* GlassCompat.swift */; };
 		AA000002000000000000000B /* SectrCore in Frameworks */ = {isa = PBXBuildFile; productRef = DD0000010000000000000002 /* SectrCore */; };
 		AA000002000000000000000C /* SnapshotDiffView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000000D /* SnapshotDiffView.swift */; };
 		AA000002000000000000000D /* DevBloatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000000E /* DevBloatView.swift */; };
@@ -65,6 +67,7 @@
 		BB0000010000000000000014 /* DotOrbView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DotOrbView.swift; sourceTree = "<group>"; };
 		BB0000010000000000000015 /* OrbFieldRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrbFieldRenderer.swift; sourceTree = "<group>"; };
 		BB0000010000000000000016 /* OrbExplorerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrbExplorerView.swift; sourceTree = "<group>"; };
+		BB0000010000000000000017 /* GlassCompat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlassCompat.swift; sourceTree = "<group>"; };
 		BB000001000000000000000B /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		BB000001000000000000000C /* Sectr.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Sectr.entitlements; sourceTree = "<group>"; };
 		BB000001000000000000000D /* SnapshotDiffView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnapshotDiffView.swift; sourceTree = "<group>"; };
@@ -143,6 +146,7 @@
 				EE0000010000000000000005 /* MenuBar */,
 				EE0000010000000000000006 /* MainWindow */,
 				EE0000010000000000000007 /* Orb */,
+				EE0000010000000000000008 /* Glass */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -153,6 +157,14 @@
 				BB0000010000000000000004 /* MenuBarPopoverView.swift */,
 			);
 			path = MenuBar;
+			sourceTree = "<group>";
+		};
+		EE0000010000000000000008 /* Glass */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000010000000000000017 /* GlassCompat.swift */,
+			);
+			path = Glass;
 			sourceTree = "<group>";
 		};
 		EE0000010000000000000007 /* Orb */ = {
@@ -303,6 +315,7 @@
 				AA0000010000000000000014 /* DotOrbView.swift in Sources */,
 				AA0000010000000000000015 /* OrbFieldRenderer.swift in Sources */,
 				AA0000010000000000000016 /* OrbExplorerView.swift in Sources */,
+				AA0000010000000000000017 /* GlassCompat.swift in Sources */,
 				AA000001000000000000000C /* SnapshotDiffView.swift in Sources */,
 				AA000001000000000000000D /* DevBloatView.swift in Sources */,
 				AA000001000000000000000E /* CloudSourcesView.swift in Sources */,
@@ -328,6 +341,7 @@
 				AA0000020000000000000014 /* DotOrbView.swift in Sources */,
 				AA0000020000000000000015 /* OrbFieldRenderer.swift in Sources */,
 				AA0000020000000000000016 /* OrbExplorerView.swift in Sources */,
+				AA0000020000000000000017 /* GlassCompat.swift in Sources */,
 				AA000002000000000000000C /* SnapshotDiffView.swift in Sources */,
 				AA000002000000000000000D /* DevBloatView.swift in Sources */,
 				AA000002000000000000000E /* CloudSourcesView.swift in Sources */,

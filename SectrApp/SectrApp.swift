@@ -14,7 +14,7 @@ struct SectrApp: App {
     var body: some Scene {
         Window("Sectr", id: "main") {
             MainWorkspaceView(model: model)
-                .frame(minWidth: 860, minHeight: 580)
+                .frame(minWidth: 940, minHeight: 600)
                 .onAppear {
                     menuBarMonitor.attach(appModel: model)
                     NSApp.setActivationPolicy(.regular)
@@ -29,7 +29,7 @@ struct SectrApp: App {
                     NSApp.setActivationPolicy(.accessory)
                 }
         }
-        .defaultSize(width: 1120, height: 740)
+        .defaultSize(width: 1320, height: 800)
         .commands {
             CommandGroup(after: .newItem) {
                 Button(model.rescanTitle) {
@@ -51,6 +51,16 @@ struct SectrApp: App {
                 }
                 .keyboardShortcut("z", modifiers: [.command, .option])
                 .disabled(model.lastTrashedItems.isEmpty)
+            }
+            // The sections live in the sidebar; ⌘1… jump between them.
+            CommandGroup(before: .sidebar) {
+                ForEach(Array(WorkspaceTab.visibleTabs.enumerated()), id: \.element) { index, tab in
+                    Button(tab.rawValue) {
+                        model.activeTab = tab
+                    }
+                    .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: [.command])
+                }
+                Divider()
             }
         }
 
