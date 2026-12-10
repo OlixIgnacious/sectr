@@ -448,6 +448,8 @@ public final class AppModel {
     /// In the App Store edition only a location the user still grants is rescanned, so it never prompts.
     private func rescanAtLaunch() {
         guard !isScanning, let target = lastScanTarget else { return }
+        // For development: launch on the stored summary without scanning (`open … --args --no-launch-scan`).
+        if CommandLine.arguments.contains("--no-launch-scan") { return }
         #if APP_STORE
         guard case .folder(let url) = target,
               bookmarks.grantedLocations.contains(where: { $0.url.standardizedFileURL.path == url.standardizedFileURL.path })

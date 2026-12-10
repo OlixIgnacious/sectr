@@ -187,6 +187,8 @@ public struct MainWorkspaceView: View {
     private var detailColumn: some View {
         workspaceContent
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // The day/night sky instead of a flat background.
+            .background { SkyView().ignoresSafeArea() }
             // Notices, status and the Review List float on glass over the bottom of the content.
             .safeAreaInset(edge: .bottom, spacing: 0) { bottomDock }
             .overlay(alignment: .topTrailing) {
@@ -528,10 +530,11 @@ public struct MainWorkspaceView: View {
                             onDrillDown: { model.drillDown(to: $0) },
                             onStepUp: { model.stepUp() },
                             onStage: { model.addToReviewList($0) },
-                            onExplain: { model.explain($0) }
+                            onExplain: { model.explain($0) },
+                            canStepUp: model.breadcrumbs.count > 1
                         )
                     case .sunburst:
-                        SunburstCanvasView(
+                        Sunburst3DView(
                             tree: tree,
                             zoomRoot: zoomRoot,
                             colorMode: model.colorMode,
@@ -539,7 +542,9 @@ public struct MainWorkspaceView: View {
                             onSelect: { model.selectedRef = $0 },
                             onDrillDown: { model.drillDown(to: $0) },
                             onStepUp: { model.stepUp() },
-                            onStage: { model.addToReviewList($0) }
+                            onStage: { model.addToReviewList($0) },
+                            onExplain: { model.explain($0) },
+                            canStepUp: model.breadcrumbs.count > 1
                         )
                     case .treemap:
                         TreemapCanvasView(

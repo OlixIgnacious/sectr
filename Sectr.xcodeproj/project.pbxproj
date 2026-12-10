@@ -12,7 +12,6 @@
 		AA0000010000000000000003 /* MenuBarMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000003 /* MenuBarMonitor.swift */; };
 		AA0000010000000000000004 /* MenuBarPopoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000004 /* MenuBarPopoverView.swift */; };
 		AA0000010000000000000005 /* ChartLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000005 /* ChartLayout.swift */; };
-		AA0000010000000000000006 /* SunburstCanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000006 /* SunburstCanvasView.swift */; };
 		AA0000010000000000000007 /* TreemapCanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000007 /* TreemapCanvasView.swift */; };
 		AA0000010000000000000008 /* SidebarListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000008 /* SidebarListView.swift */; };
 		AA0000010000000000000009 /* ReviewListDrawerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000009 /* ReviewListDrawerView.swift */; };
@@ -25,6 +24,8 @@
 		AA0000010000000000000018 /* ItemExplainer.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000018 /* ItemExplainer.swift */; };
 		AA0000010000000000000019 /* ExplainPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000019 /* ExplainPanel.swift */; };
 		AA000001000000000000001A /* ItemMetadata.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000001A /* ItemMetadata.swift */; };
+		AA000001000000000000001B /* SkyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000001B /* SkyView.swift */; };
+		AA000001000000000000001C /* Sunburst3DView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000001C /* Sunburst3DView.swift */; };
 		AA000001000000000000000B /* SectrCore in Frameworks */ = {isa = PBXBuildFile; productRef = DD0000010000000000000001 /* SectrCore */; };
 		AA000001000000000000000C /* SnapshotDiffView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000000D /* SnapshotDiffView.swift */; };
 		AA000001000000000000000D /* DevBloatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000000E /* DevBloatView.swift */; };
@@ -36,7 +37,6 @@
 		AA0000020000000000000003 /* MenuBarMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000003 /* MenuBarMonitor.swift */; };
 		AA0000020000000000000004 /* MenuBarPopoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000004 /* MenuBarPopoverView.swift */; };
 		AA0000020000000000000005 /* ChartLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000005 /* ChartLayout.swift */; };
-		AA0000020000000000000006 /* SunburstCanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000006 /* SunburstCanvasView.swift */; };
 		AA0000020000000000000007 /* TreemapCanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000007 /* TreemapCanvasView.swift */; };
 		AA0000020000000000000008 /* SidebarListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000008 /* SidebarListView.swift */; };
 		AA0000020000000000000009 /* ReviewListDrawerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000009 /* ReviewListDrawerView.swift */; };
@@ -49,6 +49,8 @@
 		AA0000020000000000000018 /* ItemExplainer.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000018 /* ItemExplainer.swift */; };
 		AA0000020000000000000019 /* ExplainPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000019 /* ExplainPanel.swift */; };
 		AA000002000000000000001A /* ItemMetadata.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000001A /* ItemMetadata.swift */; };
+		AA000002000000000000001B /* SkyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000001B /* SkyView.swift */; };
+		AA000002000000000000001C /* Sunburst3DView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000001C /* Sunburst3DView.swift */; };
 		AA000002000000000000000B /* SectrCore in Frameworks */ = {isa = PBXBuildFile; productRef = DD0000010000000000000002 /* SectrCore */; };
 		AA000002000000000000000C /* SnapshotDiffView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000000D /* SnapshotDiffView.swift */; };
 		AA000002000000000000000D /* DevBloatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000000E /* DevBloatView.swift */; };
@@ -64,7 +66,6 @@
 		BB0000010000000000000003 /* MenuBarMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarMonitor.swift; sourceTree = "<group>"; };
 		BB0000010000000000000004 /* MenuBarPopoverView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarPopoverView.swift; sourceTree = "<group>"; };
 		BB0000010000000000000005 /* ChartLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChartLayout.swift; sourceTree = "<group>"; };
-		BB0000010000000000000006 /* SunburstCanvasView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SunburstCanvasView.swift; sourceTree = "<group>"; };
 		BB0000010000000000000007 /* TreemapCanvasView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TreemapCanvasView.swift; sourceTree = "<group>"; };
 		BB0000010000000000000008 /* SidebarListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarListView.swift; sourceTree = "<group>"; };
 		BB0000010000000000000009 /* ReviewListDrawerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewListDrawerView.swift; sourceTree = "<group>"; };
@@ -77,6 +78,8 @@
 		BB0000010000000000000018 /* ItemExplainer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ItemExplainer.swift; sourceTree = "<group>"; };
 		BB0000010000000000000019 /* ExplainPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExplainPanel.swift; sourceTree = "<group>"; };
 		BB000001000000000000001A /* ItemMetadata.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ItemMetadata.swift; sourceTree = "<group>"; };
+		BB000001000000000000001B /* SkyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkyView.swift; sourceTree = "<group>"; };
+		BB000001000000000000001C /* Sunburst3DView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sunburst3DView.swift; sourceTree = "<group>"; };
 		BB000001000000000000000B /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		BB000001000000000000000C /* Sectr.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Sectr.entitlements; sourceTree = "<group>"; };
 		BB000001000000000000000D /* SnapshotDiffView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnapshotDiffView.swift; sourceTree = "<group>"; };
@@ -157,6 +160,7 @@
 				EE0000010000000000000006 /* MainWindow */,
 				EE0000010000000000000007 /* Orb */,
 				EE0000010000000000000008 /* Glass */,
+				EE000001000000000000000A /* Sky */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -177,6 +181,14 @@
 				BB000001000000000000001A /* ItemMetadata.swift */,
 			);
 			path = Intelligence;
+			sourceTree = "<group>";
+		};
+		EE000001000000000000000A /* Sky */ = {
+			isa = PBXGroup;
+			children = (
+				BB000001000000000000001B /* SkyView.swift */,
+			);
+			path = Sky;
 			sourceTree = "<group>";
 		};
 		EE0000010000000000000008 /* Glass */ = {
@@ -202,9 +214,9 @@
 			isa = PBXGroup;
 			children = (
 				BB0000010000000000000005 /* ChartLayout.swift */,
-				BB0000010000000000000006 /* SunburstCanvasView.swift */,
 				BB0000010000000000000007 /* TreemapCanvasView.swift */,
 				BB0000010000000000000008 /* SidebarListView.swift */,
+				BB000001000000000000001C /* Sunburst3DView.swift */,
 				BB0000010000000000000009 /* ReviewListDrawerView.swift */,
 				BB000001000000000000000A /* MainWorkspaceView.swift */,
 				BB000001000000000000000D /* SnapshotDiffView.swift */,
@@ -326,7 +338,6 @@
 				AA0000010000000000000003 /* MenuBarMonitor.swift in Sources */,
 				AA0000010000000000000004 /* MenuBarPopoverView.swift in Sources */,
 				AA0000010000000000000005 /* ChartLayout.swift in Sources */,
-				AA0000010000000000000006 /* SunburstCanvasView.swift in Sources */,
 				AA0000010000000000000007 /* TreemapCanvasView.swift in Sources */,
 				AA0000010000000000000008 /* SidebarListView.swift in Sources */,
 				AA0000010000000000000009 /* ReviewListDrawerView.swift in Sources */,
@@ -339,6 +350,8 @@
 				AA0000010000000000000018 /* ItemExplainer.swift in Sources */,
 				AA0000010000000000000019 /* ExplainPanel.swift in Sources */,
 				AA000001000000000000001A /* ItemMetadata.swift in Sources */,
+				AA000001000000000000001B /* SkyView.swift in Sources */,
+				AA000001000000000000001C /* Sunburst3DView.swift in Sources */,
 				AA000001000000000000000C /* SnapshotDiffView.swift in Sources */,
 				AA000001000000000000000D /* DevBloatView.swift in Sources */,
 				AA000001000000000000000E /* CloudSourcesView.swift in Sources */,
@@ -355,7 +368,6 @@
 				AA0000020000000000000003 /* MenuBarMonitor.swift in Sources */,
 				AA0000020000000000000004 /* MenuBarPopoverView.swift in Sources */,
 				AA0000020000000000000005 /* ChartLayout.swift in Sources */,
-				AA0000020000000000000006 /* SunburstCanvasView.swift in Sources */,
 				AA0000020000000000000007 /* TreemapCanvasView.swift in Sources */,
 				AA0000020000000000000008 /* SidebarListView.swift in Sources */,
 				AA0000020000000000000009 /* ReviewListDrawerView.swift in Sources */,
@@ -368,6 +380,8 @@
 				AA0000020000000000000018 /* ItemExplainer.swift in Sources */,
 				AA0000020000000000000019 /* ExplainPanel.swift in Sources */,
 				AA000002000000000000001A /* ItemMetadata.swift in Sources */,
+				AA000002000000000000001B /* SkyView.swift in Sources */,
+				AA000002000000000000001C /* Sunburst3DView.swift in Sources */,
 				AA000002000000000000000C /* SnapshotDiffView.swift in Sources */,
 				AA000002000000000000000D /* DevBloatView.swift in Sources */,
 				AA000002000000000000000E /* CloudSourcesView.swift in Sources */,
