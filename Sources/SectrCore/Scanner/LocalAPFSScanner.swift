@@ -558,6 +558,7 @@ public final class LocalAPFSScanner: StorageProvider, @unchecked Sendable {
             }
 
             let isMountPoint = isDir && ((mountStatus & UInt32(DIR_MNTSTATUS_MNTPOINT)) != 0)
+            if isMountPoint { flags.insert(.isMountPoint) }
 
             let entry = PendingEntry(
                 nameStartInBatch: nameStartInBatch,

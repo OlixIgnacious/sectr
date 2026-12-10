@@ -10,14 +10,18 @@ public struct SidebarListView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            if let overlay = model.overlay, let zoomRoot = model.zoomRoot {
-                breadcrumbBar(overlay: overlay)
+            if let tree = model.tree, let zoomRoot = model.zoomRoot {
+                breadcrumbBar(tree: tree)
                 Divider()
+                if model.hasStaleChanges(around: zoomRoot) {
+                    staleNotice(tree: tree, zoomRoot: zoomRoot)
+                    Divider()
+                }
 
                 if !model.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    searchResultsList(overlay: overlay)
+                    searchResultsList(tree: tree)
                 } else {
-                    childrenList(overlay: overlay, zoomRoot: zoomRoot)
+                    childrenList(tree: tree, zoomRoot: zoomRoot)
                 }
             } else {
                 ContentUnavailableView(
@@ -29,7 +33,34 @@ public struct SidebarListView: View {
         }
     }
 
-    private func breadcrumbBar(overlay: ArenaOverlay) -> some View {
+    /// Some folders here changed after the scan and were too large to refresh automatically.
+    private func staleNotice(tree: FileTree, zoomRoot: NodeRef) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "arrow.triangle.2.circlepath")
+                .foregroundStyle(.orange)
+            Text(model.isShowingSummary
+                 ? "Some folders changed since this summary was saved."
+                 : "Some folders here changed since the scan.")
+                .font(.caption)
+            Spacer()
+            // A change marked on the scan root could be anywhere: only a rescan clears it.
+            if model.isShowingSummary || zoomRoot == tree.rootRef || model.isScanRootStale {
+                Button(model.rescanTitle) { model.rescan() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(model.isScanning)
+            } else {
+                Button("Refresh \(tree.name(of: zoomRoot))") { model.refreshFolder(zoomRoot) }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(Color.orange.opacity(0.08))
+    }
+
+    private func breadcrumbBar(tree: FileTree) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 4) {
                 ForEach(Array(model.breadcrumbs.enumerated()), id: \.offset) { idx, ref in
@@ -38,7 +69,7 @@ public struct SidebarListView: View {
                             .font(.caption2)
                             .foregroundStyle(.tertiary)
                     }
-                    Button(overlay.name(of: ref)) {
+                    Button(tree.name(of: ref)) {
                         model.drillDown(to: ref)
                     }
                     .buttonStyle(.plain)
@@ -52,14 +83,14 @@ public struct SidebarListView: View {
         .background(Color(nsColor: .controlBackgroundColor).opacity(0.4))
     }
 
-    private func childrenList(overlay: ArenaOverlay, zoomRoot: NodeRef) -> some View {
-        let children = overlay.children(of: zoomRoot, sortedByEffectiveSize: true)
+    private func childrenList(tree: FileTree, zoomRoot: NodeRef) -> some View {
+        let children = tree.children(of: zoomRoot)
         let parentTotal = max(1, model.effectiveSize(of: zoomRoot))
         let midFractions = computeMidFractions(children: children, total: parentTotal)
 
         return List(selection: $model.selectedRef) {
             ForEach(Array(children.enumerated()), id: \.element) { idx, ref in
-                let node = overlay.node(at: ref)
+                let node = tree.node(at: ref)
                 let size = model.effectiveSize(of: ref)
                 let share = Double(size) / Double(parentTotal)
                 let swatch = ChartPalette.color(
@@ -82,7 +113,7 @@ public struct SidebarListView: View {
                         .frame(width: 16)
 
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(overlay.name(of: ref))
+                        Text(tree.name(of: ref))
                             .font(.system(size: 13))
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -91,6 +122,12 @@ public struct SidebarListView: View {
                             Text(badge)
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
+                        }
+                        if model.isStale(ref) {
+                            Label("Changed since scan", systemImage: "arrow.triangle.2.circlepath")
+                                .font(.caption2)
+                                .foregroundStyle(.orange)
+                                .help("Files in this folder changed after the scan. Right-click and choose Refresh This Folder.")
                         }
                     }
 
@@ -116,10 +153,14 @@ public struct SidebarListView: View {
                     if node?.isDirectory == true {
                         Button("Zoom In") { model.drillDown(to: ref) }
                     }
+                    if node?.isDirectory == true && node?.isVirtual == false && !model.isShowingSummary {
+                        Button("Refresh This Folder") { model.refreshFolder(ref) }
+                    }
                     if node?.isVirtual == false {
                         Button("Add to Review List") { model.addToReviewList(ref) }
-                        if node?.isDataless == false && node?.isDatalessDir == false {
-                            let path = overlay.fullDiskPath(for: ref)
+                            .disabled(model.isShowingSummary)
+                        if !model.isShowingSummary && node?.isDataless == false && node?.isDatalessDir == false {
+                            let path = tree.fullDiskPath(for: ref)
                             if path.contains("/Library/Mobile Documents") {
                                 Button("Evict Local Copy (Free SSD Space)") {
                                     model.evictLocalCopy(ref)
@@ -128,10 +169,10 @@ public struct SidebarListView: View {
                         }
                         Divider()
                         Button("Reveal in Finder") {
-                            FileActions.revealInFinder(path: overlay.fullDiskPath(for: ref))
+                            FileActions.revealInFinder(path: tree.fullDiskPath(for: ref))
                         }
                         Button("Copy Path") {
-                            FileActions.copyToPasteboard(overlay.displayPath(for: ref))
+                            FileActions.copyToPasteboard(tree.displayPath(for: ref))
                         }
                     }
                 }
@@ -140,7 +181,7 @@ public struct SidebarListView: View {
         .listStyle(.inset)
     }
 
-    private func searchResultsList(overlay: ArenaOverlay) -> some View {
+    private func searchResultsList(tree: FileTree) -> some View {
         Group {
             if model.isSearching {
                 ProgressView("Searching…")
@@ -173,8 +214,9 @@ public struct SidebarListView: View {
                     }
                     .contextMenu {
                         Button("Add to Review List") { model.addToReviewList(match.ref) }
+                            .disabled(model.isShowingSummary)
                         Button("Reveal in Finder") {
-                            FileActions.revealInFinder(path: overlay.fullDiskPath(for: match.ref))
+                            FileActions.revealInFinder(path: tree.fullDiskPath(for: match.ref))
                         }
                         Button("Copy Path") {
                             FileActions.copyToPasteboard(match.displayPath)

@@ -23,6 +23,9 @@ public struct MainWorkspaceView: View {
             if model.requiresFullRescanAlert {
                 rescanBanner
             }
+            if model.isShowingSummary, !model.isScanning, let meta = model.tree?.metadata {
+                summaryBanner(meta)
+            }
             if let msg = model.lastActionMessage {
                 actionFeedbackBanner(msg)
             }
@@ -66,6 +69,9 @@ public struct MainWorkspaceView: View {
             statusFooter
         }
         .navigationTitle("")
+        // FSEvents are watched only while this window is open.
+        .onAppear { model.setMainWindowVisible(true) }
+        .onDisappear { model.setMainWindowVisible(false) }
         .sheet(isPresented: $model.isConfirmingTrash) {
             TrashConfirmationSheet(model: model)
         }
@@ -215,7 +221,7 @@ public struct MainWorkspaceView: View {
                 .buttonStyle(.bordered)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if let overlay = model.overlay, let zoomRoot = model.zoomRoot {
+        } else if let tree = model.tree, let zoomRoot = model.zoomRoot {
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
                     Picker("View", selection: $model.chartMode) {
@@ -263,7 +269,7 @@ public struct MainWorkspaceView: View {
                     switch model.chartMode {
                     case .sunburst:
                         SunburstCanvasView(
-                            overlay: overlay,
+                            tree: tree,
                             zoomRoot: zoomRoot,
                             colorMode: model.colorMode,
                             showLogicalSizes: model.showLogicalSizes,
@@ -274,7 +280,7 @@ public struct MainWorkspaceView: View {
                         )
                     case .treemap:
                         TreemapCanvasView(
-                            overlay: overlay,
+                            tree: tree,
                             zoomRoot: zoomRoot,
                             colorMode: model.colorMode,
                             showLogicalSizes: model.showLogicalSizes,
@@ -350,6 +356,25 @@ public struct MainWorkspaceView: View {
         .background(Color.orange.opacity(0.12))
     }
 
+    /// Launch shows the stored folder summary of the last scan until a new scan finishes.
+    private func summaryBanner(_ meta: SnapshotMetadata) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "clock.arrow.circlepath")
+                .foregroundStyle(.blue)
+            Text("Showing the folder summary of your last scan (\(meta.timestamp.formatted(date: .abbreviated, time: .shortened))). Rescan to see files and add items to the Review List.")
+                .font(.caption)
+            Spacer()
+            Button(model.rescanTitle) {
+                model.rescan()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(Color.blue.opacity(0.10))
+    }
+
     private var rescanBanner: some View {
         HStack(spacing: 10) {
             Image(systemName: "arrow.triangle.2.circlepath")
@@ -396,10 +421,14 @@ public struct MainWorkspaceView: View {
 
     private var statusFooter: some View {
         HStack(spacing: 14) {
-            if let meta = model.overlay?.baseSnapshot.metadata {
-                Text("Scanned in \(String(format: "%.2fs", meta.scanDurationSeconds))")
-                Text("•")
-                Text("\(model.overlay?.baseSnapshot.nodeCount.formatted() ?? "0") entries")
+            if let meta = model.tree?.metadata {
+                if meta.isSummary {
+                    Text("Folder summary from \(meta.timestamp.formatted(.relative(presentation: .named)))")
+                } else {
+                    Text("Scanned in \(String(format: "%.2fs", meta.scanDurationSeconds))")
+                    Text("•")
+                    Text("\(model.tree?.nodeCount.formatted() ?? "0") entries")
+                }
 
                 if meta.inaccessibleCount > 0 {
                     Text("•")

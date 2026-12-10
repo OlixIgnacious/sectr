@@ -65,7 +65,7 @@ public struct MenuBarPopoverView: View {
                 .background(Color(nsColor: .controlBackgroundColor).opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
             }
 
-            if let lastSnap = model.overlay?.baseSnapshot {
+            if let lastSnap = model.tree?.snapshot {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Last scan: \(lastSnap.metadata.rootDisplayPath)")
                         .font(.caption.weight(.medium))

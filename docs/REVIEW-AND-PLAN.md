@@ -1,6 +1,6 @@
 # Sectr — Architecture & UX Review and Fix Plan
 
-_6 Dec 2026 · covers build 3 (1.0.0) and the App Store resubmission · Phase 1 implemented in the working tree; `swift test` (31 tests) and Debug builds of both app schemes pass, manual testing pending_
+_6 Dec 2026 · covers build 3 (1.0.0) and the App Store resubmission · Phase 1 merged to `develop`; Phase 2 steps 1–5 on `feature/phase-2-snapshot-swap` (`swift test`: 39 tests; both app schemes build); manual testing pending_
 
 ## 0. What happened today (context)
 
@@ -47,7 +47,7 @@ Scan / FSEvents correctness
 - [x] Preflight also covers iCloud Drive and CloudStorage
 - [x] Review List: per-item Reveal in Finder, cloud badge, accessibility labels
 - [x] Dev & AI Bloat tier explanations (tooltip + VoiceOver)
-- [ ] Run the FSEvents watcher only while the main window is visible (Phase 2, step 4)
+- [x] Run the FSEvents watcher only while the main window is visible (done in Phase 2, step 4)
 
 UX quick wins
 - [x] Dev & AI Bloat list order is stable (category → path), staging by disk path
@@ -58,22 +58,29 @@ UX quick wins
 - [ ] ⌘F to focus search (needs a focus binding on the toolbar field; moved to Phase 3)
 - [x] Menu bar timer tolerance
 
-### Phase 2 — architecture (next change set, after Phase 1 builds)
+### Phase 2 — architecture (`feature/phase-2-snapshot-swap`)
 
-1. **SQLite as the launch source (S/M).** Retention (keep last 30 scans per root, `DELETE` + `VACUUM`), `record`/`diff` off the main actor. Launch shows a read-only "Summary from <date> — Rescan for details" view from `dir_summaries`; staging/Trash disabled until a fresh scan.
-2. **Delete the binary snapshot (S).** Remove `SnapshotPersistence.swift`, `MappedRegion`, `NodeStorage.mapped` / `NameStorage.mapped`, `loadPersistedSnapshotIfPresent`, `snapshotStorageDirectory`; delete the old `LastSnapshot` folder on first launch.
-3. **Replace the overlay with immutable snapshot swapping (M/L).** `TreeStore` (`@Observable`, main actor) holds one `DiskSnapshot` + `version`. Subtree change → `scanner.scan(.folder(sub))` off-main → `splice(base, at:, sub)` off-main → swap + bump version. Trash → `removedPaths` with ancestor subtraction until the next splice. Long-lived items (review list, Dev Bloat findings, search) keyed by disk path. Deletes ~570 lines (tombstones, sizeDeltas, sub-arenas, preservedLinks, compact, remap) and the lock contention.
-4. **FSEvents = staleness marker (M).** Map changed paths to top-level ancestors, show "Changed since scan" + "Refresh this folder"; auto-refresh small subtrees off-main. Store the event ID in the SQLite `scans` row. Run the watcher only while the main window is visible.
-5. **Background daily scan (S/M).** Summary-only scan of the last root, writes SQLite rows, never replaces the on-screen tree (or remove the feature).
-6. **Progressive results (M, optional).** Running byte totals per top-level child in `ProgressTracker`; live "Largest so far" list while scanning; determinate progress for full-volume scans.
-7. **Memory (L, optional).** Fold sub-threshold files into one "N small files" node per directory (`FileNode` stride 48 B → 24 M nodes ≈ 1.15 GB + ~300 MB names).
+1. [x] **SQLite as the launch source (S/M).** Retention (keep last 30 scans per root, `DELETE` + `VACUUM`), `record`/`diff` off the main actor. Launch shows a read-only "Summary from <date> — Rescan for details" view from `dir_summaries`; staging/Trash disabled until a fresh scan.
+2. [x] **Delete the binary snapshot (S).** Remove `SnapshotPersistence.swift`, `MappedRegion`, `NodeStorage.mapped` / `NameStorage.mapped`, `loadPersistedSnapshotIfPresent`, `snapshotStorageDirectory`; delete the old `LastSnapshot` folder on first launch.
+3. [x] **Replace the overlay with immutable snapshot swapping (M/L).** `TreeStore` (`@Observable`, main actor) holds one `DiskSnapshot` + `version`. Subtree change → `scanner.scan(.folder(sub))` off-main → `splice(base, at:, sub)` off-main → swap + bump version. Trash → `removedPaths` with ancestor subtraction until the next splice. Long-lived items (review list, Dev Bloat findings, search) keyed by disk path. Deletes ~570 lines (tombstones, sizeDeltas, sub-arenas, preservedLinks, compact, remap) and the lock contention.
+4. [x] **FSEvents = staleness marker (M).** Map changed paths to top-level ancestors, show "Changed since scan" + "Refresh this folder"; auto-refresh small subtrees off-main. Store the event ID in the SQLite `scans` row. Run the watcher only while the main window is visible.
+5. [x] **Background daily scan (S/M).** (done in Phase 1) Summary-only scan of the last root, writes SQLite rows, never replaces the on-screen tree (or remove the feature).
+6. [ ] **Progressive results (M, optional).** Running byte totals per top-level child in `ProgressTracker`; live "Largest so far" list while scanning; determinate progress for full-volume scans.
+7. [ ] **Memory (L, optional).** Fold sub-threshold files into one "N small files" node per directory (`FileNode` stride 48 B → 24 M nodes ≈ 1.15 GB + ~300 MB names).
+
+How it was built:
+- `FileTree` (immutable, lock-free) wraps one `DiskSnapshot`. `SnapshotSplicer` applies replace / remove / insert edits in one pass, bulk-copying untouched directories (≈ 50 ms for 5 M entries in release). `TreeRefresher` turns changed folders into edits (one-level refresh keeps existing subfolders).
+- `AppModel` serializes every tree change (FSEvents, Trash, Put Back, eviction, Refresh This Folder) and re-resolves zoom, selection, Review List and search by path after each swap. `ArenaOverlay` and `SnapshotPersistence` are gone.
+- Launch rebuilds the newest scan's `dir_summaries` as a read-only folder tree (`SummaryTree`), with a "Files and smaller folders" remainder per folder, a summary banner, and staging / Dev & AI Bloat off until a rescan. The old `LastSnapshot` folder is deleted on launch.
+- `scans` gained `scan_root_path`, `strip_prefix`, `is_full_volume` and `fsevent_id` (migrated in place). Retention keeps 30 scans per root and vacuums when a quarter of the file is free.
+- FSEvents: one-level changes and recursive changes in folders of ≤ 50,000 entries refresh automatically; larger ones, batches of more than 2,000 folders, and anything while the summary is shown are marked "Changed since scan" in the sidebar with Refresh / Rescan.
 
 ### Phase 3 — polish
 
 - Accessibility: treemap accessibility children; labels with percentage and file/folder; segmented `Picker` for the tabs; ⌘↑ up, Return zoom in, ⌘⌫ add to Review List.
 - Review List: per-item Reveal, inline DeletionGuard reasons, "already staged via <parent>".
 - Errors next to an existing tree (not only on the empty state); inaccessible-folders drill-in.
-- Stale/summary mode labels and "Changed since scan" badges (with Phase 2).
+- [x] Stale/summary mode labels and "Changed since scan" badges (done in Phase 2).
 - `runCLICleanup` timeout + terminate; `resolveRef` via `DiskSnapshot.findChild` with byte comparison.
 - SnapshotStore: rename `file_count` (it stores descendantCount incl. directories).
 - Watchdog in the scanner: report "waiting on <path>" when a directory takes > 2 s.
@@ -82,15 +89,15 @@ UX quick wins
 
 | Sev | Where | Issue | Fix | Phase |
 |---|---|---|---|---|
-| High | ArenaOverlay `compact()`, AppModel idle compaction | Full-tree walk on main with lock held; per-node remap; old + new arena in memory | Remove idle compaction (P1), replace overlay (P2) | 1 / 2 |
+| High | ArenaOverlay `compact()`, AppModel idle compaction | Full-tree walk on main with lock held; per-node remap; old + new arena in memory | Remove idle compaction (P1), replace overlay (P2) — **done** | 1 / 2 |
 | High | AppModel `startScan` catch blocks | Cancelled scan A resets `isScanning`/`activeCancellation` of scan B | Act only if `activeCancellation === token` | 1 |
-| High | AppModel saves + SnapshotPersistence | Up to three concurrent saves; three separate atomic writes can mix generations | Fewer saves (P1); delete persistence (P2) | 1 / 2 |
+| High | AppModel saves + SnapshotPersistence | Up to three concurrent saves; three separate atomic writes can mix generations | Fewer saves (P1); delete persistence (P2) — **done** | 1 / 2 |
 | High | FSEventsWatcher replay timeout | Partial batch with `requiresFullRescan=false` → events lost | Timeout sets `needsFull = true` | 1 |
 | Med | FSEventsWatcher | `passUnretained(self)` + `deinit → stop()` from another thread → possible use-after-free | Retain/release in stream context, explicit stop | 1 |
-| Med | AppModel background replay | Runs `applyFSEventBatch` concurrently with the live loop | Route through the same queue (P1: shared flag); actor (P2) | 1 / 2 |
+| Med | AppModel background replay | Runs `applyFSEventBatch` concurrently with the live loop | Background scan is summary-only (P1); all tree changes serialized (P2) — **done** | 1 / 2 |
 | Med | AppModel `refreshDevBloat` | Unbounded detached tasks; older results can overwrite newer | One cancellable task + generation | 1 |
 | Med | DevBloatScanner sort + live refresh | Rows re-sort under the cursor (wrong-row staging) | Stable order; stage by path | 1 |
-| Med | AppModel `applyRemap` | `searchResults` / `devBloatFindings[].ref` not remapped | Stage by disk path (P1); path-keyed items (P2) | 1 / 2 |
+| Med | AppModel `applyRemap` | `searchResults` / `devBloatFindings[].ref` not remapped | Stage by disk path (P1); re-resolve by path after each swap (P2) — **done** | 1 / 2 |
 | Med | AppModel `addToReviewList` | Parent + child both stageable | Ancestor/descendant handling | 1 |
 | Med | DeletionGuard | Cloud contents deletable on all devices; other users' homes allowed | Cloud warning; block `/Users/<other>` | 1 |
 | Med | FileActions | `NSWorkspace.recycle` fallback may prompt for admin | Disabled in App Store build | 1 |
@@ -99,12 +106,12 @@ UX quick wins
 | Med | LocalAPFSScanner / preflight | Mobile Documents / CloudStorage may prompt mid-scan | Added to preflight | 1 |
 | Med | AppModel search | Never cancelled; full-tree walks pile up | Cancel previous + cancellation checks | 1 |
 | Med | ArenaOverlay `resolveRef` | Linear child scan with String building on main | `findChild` byte compare | 3 |
-| Low | ArenaOverlay `children()` | Lock + dictionary lookups per comparison during Canvas layout | Moot after P2 | 2 |
-| Low | Launch replay | A day of events applied on main at startup | P2 step 4 | 2 |
-| Low | SnapshotStore | No retention; `file_count` mislabelled | Retention + rename | 2 / 3 |
+| Low | ArenaOverlay `children()` | Lock + dictionary lookups per comparison during Canvas layout | Overlay removed — **done** | 2 |
+| Low | Launch replay | A day of events applied on main at startup | Summary at launch; replayed events only mark folders — **done** | 2 |
+| Low | SnapshotStore | No retention; `file_count` mislabelled | Retention (P2, **done**) + rename (P3) | 2 / 3 |
 | Low | DevBloatScanner `runCLICleanup` | No timeout | Timeout + terminate | 3 |
 | Low | MenuBarMonitor | Timer without tolerance | `tolerance = 5` | 1 |
-| Low | AppModel `evictLocalCopy` | Unordered refresh task; only Mobile Documents | Fold into P2 | 2 |
+| Low | AppModel `evictLocalCopy` | Unordered refresh task; only Mobile Documents | Serialized tree update (P2, **done**); other providers open | 2 |
 
 ## 4. UI/UX improvements (full list)
 
@@ -118,7 +125,7 @@ UX quick wins
 | P0 | Privileged fallback | Off in App Store build | 1 |
 | P0 | Cloud deletions | Warning in confirmation | 1 |
 | P1 | Scan progress / cancel | Determinate progress, top-level running totals, cancel restores previous | 1 (cancel) / 2 |
-| P1 | Stale/summary mode | "Showing summary from <date>", badges | 2 |
+| P1 | Stale/summary mode | "Showing summary from <date>", badges — **done** | 2 |
 | P1 | Accessibility | Treemap a11y, labels, segmented tabs, shortcuts | 1 (shortcuts) / 3 |
 | P1 | Growth Diff | Plain wording, not colour-only | 1 |
 | P1 | Rescan target | Last scanned root | 1 |
@@ -138,6 +145,7 @@ UX quick wins
 ## 6. Not verified
 
 - Compiled and tested: `swift test` passes (31 tests) and the Sectr and Sectr App Store schemes build. One compile fix was needed (explicit `return` in `FSEventsWatcher.replayHistoricalEvents`). Manual testing of the trash flow and rescan-cancel is still pending.
-- Whether views redraw on live overlay patches (inferred).
+- Phase 2 in the running app: launch summary, Refresh This Folder, "Changed since scan" badges, watcher pause/resume on window close/reopen, Trash and Put Back updating the tree. Covered by unit tests for the core (splicer invariants, refresh vs fresh scan, SQLite summary, retention, migration), not by UI tests.
+- Splice cost on a real whole-disk tree (≈ 24 M entries): extrapolated ≈ 0.25 s from the 5 M synthetic benchmark.
 - 160 MB `LastSnapshot` vs 24 M × 48 B ≈ 1.15 GB: memory figures are upper bounds.
 - Sandbox: iCloud/CloudStorage prompts mid-scan; moving items back out of `~/.Trash` (Undo); FSEvents history replay under a security-scoped bookmark.

@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import SectrCore
 
-@Suite("Arena & Persistence Tests")
+@Suite("Arena Tests")
 struct ArenaTests {
     @Test("FileNode has exact 48-byte stride and size")
     func fileNodeStride() {
@@ -11,7 +11,7 @@ struct ArenaTests {
         #expect(MemoryLayout<FileNode>.alignment == 8)
     }
 
-    @Test("Deterministic hard-link attribution, rollup, BFS sort tie-break, and mmap roundtrip")
+    @Test("Deterministic hard-link attribution, rollup, and BFS sort tie-break")
     func buildRollupCompactAndMmap() throws {
         let builder = FileTreeArenaBuilder(rootName: "Root", initialNodeCapacity: 32)
 
@@ -107,17 +107,5 @@ struct ArenaTests {
         // Equal-sized siblings under a_dir tie-break ascending by name: hl (8192), a_eq (4096), b_eq (4096)
         let aKids = Array(snap.childIndices(of: rootKids[0]))
         #expect(aKids.map { snap.name(at: $0) } == ["hl", "a_eq", "b_eq"])
-
-        // Verify mmap persistence roundtrip
-        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("sectr-mmap-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: tmpDir) }
-        try SnapshotPersistence.save(snap, to: tmpDir)
-        let mapped = try SnapshotPersistence.loadMapped(from: tmpDir)
-
-        #expect(mapped.nodeCount == snap.nodeCount)
-        #expect(mapped.node(at: 0).allocatedSize == 17_408)
-        #expect(mapped.metadata.lastFSEventID == 42_000)
-        let mappedRootKids = Array(mapped.childIndices(of: 0))
-        #expect(mappedRootKids.map { mapped.name(at: $0) } == ["a_dir", "Virtual Slice", "z_dir"])
     }
 }

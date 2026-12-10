@@ -16,6 +16,19 @@ public struct StoredScanRecord: Identifiable, Hashable, Sendable {
     public let fdaGranted: Bool
     public let inaccessibleCount: Int
     public let scanKind: SnapshotScanKind
+    /// The scanned POSIX path (`/System/Volumes/Data` for a whole-disk scan).
+    public var scanRootPath: String = ""
+    public var stripDisplayPrefix: String? = nil
+    public var isFullDataVolume: Bool = false
+    /// FSEvents ID when the scan started: changes after it aren't in this scan.
+    public var fsEventID: UInt64 = 0
+}
+
+/// One stored folder row of a scan: a directory at depth <= 4, or any directory of 50 MB or more.
+public struct StoredDirSummary: Sendable, Equatable {
+    public let path: String
+    public let allocatedBytes: UInt64
+    public let depth: Int
 }
 
 public enum DiffEntryKind: Sendable, Equatable {
@@ -79,9 +92,11 @@ public struct SnapshotDiffReport: Sendable, Equatable {
 }
 
 /// Lightweight WAL-mode `libsqlite3` snapshot history & threshold-aware diff engine.
-/// Only clean full scans or compacted FSEvents-replayed scans should be recorded here—never uncompacted overlays.
+/// Only full scans are recorded here, never trees updated by live refreshes.
 public final class SnapshotStore: @unchecked Sendable {
     public static let defaultPruningThresholdBytes: UInt64 = 50_000_000 // 50 MB (decimal)
+    /// Scans kept per root folder; older ones are deleted after each new scan.
+    public static let defaultScansKeptPerRoot = 30
 
     private let dbURL: URL
     private let lock = NSLock()
@@ -149,15 +164,44 @@ public final class SnapshotStore: @unchecked Sendable {
 
         CREATE INDEX IF NOT EXISTS idx_scans_root_time ON scans(root_path, timestamp DESC);
         """)
+
+        // Columns added after 1.0 (build 3). Older rows get them filled in when read.
+        let existing = try columnNames(table: "scans")
+        let added: [(String, String)] = [
+            ("scan_root_path", "TEXT"),
+            ("strip_prefix", "TEXT"),
+            ("is_full_volume", "INTEGER NOT NULL DEFAULT 0"),
+            ("fsevent_id", "INTEGER NOT NULL DEFAULT 0")
+        ]
+        for (name, type) in added where !existing.contains(name) {
+            try exec("ALTER TABLE scans ADD COLUMN \(name) \(type);")
+        }
+    }
+
+    private func columnNames(table: String) throws -> Set<String> {
+        guard let db else { throw storeError("Database closed") }
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "PRAGMA table_info(\(table));", -1, &stmt, nil) == SQLITE_OK, let stmt else {
+            throw lastSQLiteError()
+        }
+        defer { sqlite3_finalize(stmt) }
+        var names = Set<String>()
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            names.insert(String(cString: sqlite3_column_text(stmt, 1)))
+        }
+        return names
     }
 
     /// Persists a compacted `DiskSnapshot` summary (excluding `isVirtual` nodes).
+    /// Then keeps only the newest `keepPerRoot` scans of that root.
     @discardableResult
     public func record(
         snapshot: DiskSnapshot,
         scanKind: SnapshotScanKind,
-        pruningThresholdBytes: UInt64 = SnapshotStore.defaultPruningThresholdBytes
+        pruningThresholdBytes: UInt64 = SnapshotStore.defaultPruningThresholdBytes,
+        keepPerRoot: Int = SnapshotStore.defaultScansKeptPerRoot
     ) throws -> StoredScanRecord {
+        precondition(!snapshot.metadata.isSummary, "A summary tree must never be recorded as a scan")
         lock.lock()
         defer { lock.unlock() }
         guard let db else { throw storeError("Database closed") }
@@ -215,12 +259,14 @@ public final class SnapshotStore: @unchecked Sendable {
             }
         }
 
+        var insertedScanID: Int64 = 0
         try exec("BEGIN IMMEDIATE TRANSACTION;")
         do {
             let scanUUID = snapshot.arenaID.uuidString
             let insertScanSQL = """
-            INSERT INTO scans (scan_uuid, root_path, timestamp, total_allocated, pruning_threshold_bytes, fda_granted, inaccessible_count, scan_kind)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+            INSERT INTO scans (scan_uuid, root_path, timestamp, total_allocated, pruning_threshold_bytes, fda_granted, inaccessible_count, scan_kind,
+                               scan_root_path, strip_prefix, is_full_volume, fsevent_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
             """
             var stmt: OpaquePointer?
             guard sqlite3_prepare_v2(db, insertScanSQL, -1, &stmt, nil) == SQLITE_OK, let stmt else {
@@ -236,11 +282,20 @@ public final class SnapshotStore: @unchecked Sendable {
             sqlite3_bind_int(stmt, 6, snapshot.metadata.fdaGranted ? 1 : 0)
             sqlite3_bind_int(stmt, 7, Int32(snapshot.metadata.inaccessibleCount))
             sqlite3_bind_text(stmt, 8, scanKind.rawValue, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_text(stmt, 9, snapshot.metadata.scanRootPath, -1, SQLITE_TRANSIENT)
+            if let strip = snapshot.metadata.stripDisplayPrefix {
+                sqlite3_bind_text(stmt, 10, strip, -1, SQLITE_TRANSIENT)
+            } else {
+                sqlite3_bind_null(stmt, 10)
+            }
+            sqlite3_bind_int(stmt, 11, snapshot.metadata.isFullDataVolume ? 1 : 0)
+            sqlite3_bind_int64(stmt, 12, Int64(bitPattern: snapshot.metadata.lastFSEventID))
 
             guard sqlite3_step(stmt) == SQLITE_DONE else {
                 throw lastSQLiteError()
             }
             let scanID = sqlite3_last_insert_rowid(db)
+            insertedScanID = scanID
 
             let insertRowSQL = """
             INSERT OR REPLACE INTO dir_summaries (scan_id, relative_path, allocated_bytes, file_count, depth)
@@ -266,22 +321,61 @@ public final class SnapshotStore: @unchecked Sendable {
             }
 
             try exec("COMMIT;")
-
-            return StoredScanRecord(
-                id: scanID,
-                scanUUID: scanUUID,
-                rootPath: rootDisplay,
-                timestamp: snapshot.metadata.timestamp,
-                totalAllocated: nonVirtualTotal,
-                pruningThresholdBytes: pruningThresholdBytes,
-                fdaGranted: snapshot.metadata.fdaGranted,
-                inaccessibleCount: snapshot.metadata.inaccessibleCount,
-                scanKind: scanKind
-            )
         } catch {
             try? exec("ROLLBACK;")
             throw error
         }
+        let scanID = insertedScanID
+        try? applyRetentionUnlocked(rootPath: rootDisplay, keep: keepPerRoot)
+
+        return StoredScanRecord(
+            id: scanID,
+            scanUUID: snapshot.arenaID.uuidString,
+            rootPath: rootDisplay,
+            timestamp: snapshot.metadata.timestamp,
+            totalAllocated: nonVirtualTotal,
+            pruningThresholdBytes: pruningThresholdBytes,
+            fdaGranted: snapshot.metadata.fdaGranted,
+            inaccessibleCount: snapshot.metadata.inaccessibleCount,
+            scanKind: scanKind,
+            scanRootPath: snapshot.metadata.scanRootPath,
+            stripDisplayPrefix: snapshot.metadata.stripDisplayPrefix,
+            isFullDataVolume: snapshot.metadata.isFullDataVolume,
+            fsEventID: snapshot.metadata.lastFSEventID
+        )
+    }
+
+    /// Deletes all but the newest `keep` scans of `rootPath` (their folder rows go with them) and
+    /// compacts the file once a quarter of it is free space.
+    private func applyRetentionUnlocked(rootPath: String, keep: Int) throws {
+        guard let db, keep > 0 else { return }
+        let sql = """
+        DELETE FROM scans WHERE root_path = ? AND id NOT IN (
+            SELECT id FROM scans WHERE root_path = ? ORDER BY timestamp DESC, id DESC LIMIT ?
+        );
+        """
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { throw lastSQLiteError() }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_text(stmt, 1, rootPath, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(stmt, 2, rootPath, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_int(stmt, 3, Int32(keep))
+        guard sqlite3_step(stmt) == SQLITE_DONE else { throw lastSQLiteError() }
+        guard sqlite3_changes(db) > 0 else { return }
+
+        let pages = try pragmaInt("page_count")
+        let free = try pragmaInt("freelist_count")
+        if pages > 0, free * 4 >= pages {
+            try exec("VACUUM;")
+        }
+    }
+
+    private func pragmaInt(_ name: String) throws -> Int64 {
+        guard let db else { throw storeError("Database closed") }
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "PRAGMA \(name);", -1, &stmt, nil) == SQLITE_OK, let stmt else { throw lastSQLiteError() }
+        defer { sqlite3_finalize(stmt) }
+        return sqlite3_step(stmt) == SQLITE_ROW ? sqlite3_column_int64(stmt, 0) : 0
     }
 
     public func listScans(forRootPath rootPath: String? = nil, limit: Int = 50) throws -> [StoredScanRecord] {
@@ -292,12 +386,14 @@ public final class SnapshotStore: @unchecked Sendable {
         let sql: String
         if rootPath != nil {
             sql = """
-            SELECT id, scan_uuid, root_path, timestamp, total_allocated, pruning_threshold_bytes, fda_granted, inaccessible_count, scan_kind
+            SELECT id, scan_uuid, root_path, timestamp, total_allocated, pruning_threshold_bytes, fda_granted, inaccessible_count, scan_kind,
+                   scan_root_path, strip_prefix, is_full_volume, fsevent_id
             FROM scans WHERE root_path = ? ORDER BY timestamp DESC LIMIT ?;
             """
         } else {
             sql = """
-            SELECT id, scan_uuid, root_path, timestamp, total_allocated, pruning_threshold_bytes, fda_granted, inaccessible_count, scan_kind
+            SELECT id, scan_uuid, root_path, timestamp, total_allocated, pruning_threshold_bytes, fda_granted, inaccessible_count, scan_kind,
+                   scan_root_path, strip_prefix, is_full_volume, fsevent_id
             FROM scans ORDER BY timestamp DESC LIMIT ?;
             """
         }
@@ -327,6 +423,19 @@ public final class SnapshotStore: @unchecked Sendable {
             let inacc = Int(sqlite3_column_int(stmt, 7))
             let kindStr = String(cString: sqlite3_column_text(stmt, 8))
             let kind = SnapshotScanKind(rawValue: kindStr) ?? .full
+            let storedRoot = sqlite3_column_text(stmt, 9).map { String(cString: $0) }
+            let storedStrip = sqlite3_column_text(stmt, 10).map { String(cString: $0) }
+            var isFull = sqlite3_column_int(stmt, 11) != 0
+            let eventID = UInt64(bitPattern: sqlite3_column_int64(stmt, 12))
+
+            // Rows from 1.0 (build 3) have no scan_root_path: "/" was a whole-disk scan.
+            var scanRoot = storedRoot ?? root
+            var strip = storedStrip
+            if storedRoot == nil && root == "/" {
+                scanRoot = "/System/Volumes/Data"
+                strip = "/System/Volumes/Data"
+                isFull = true
+            }
 
             out.append(
                 StoredScanRecord(
@@ -338,7 +447,11 @@ public final class SnapshotStore: @unchecked Sendable {
                     pruningThresholdBytes: thresh,
                     fdaGranted: fda,
                     inaccessibleCount: inacc,
-                    scanKind: kind
+                    scanKind: kind,
+                    scanRootPath: scanRoot,
+                    stripDisplayPrefix: strip,
+                    isFullDataVolume: isFull,
+                    fsEventID: eventID
                 )
             )
         }
@@ -426,6 +539,27 @@ public final class SnapshotStore: @unchecked Sendable {
             fdaMismatchWarning: warning,
             entries: entries
         )
+    }
+
+    /// The stored folder rows of one scan, shallowest first.
+    public func dirSummaries(scanID: Int64) throws -> [StoredDirSummary] {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let db else { throw storeError("Database closed") }
+        let sql = "SELECT relative_path, allocated_bytes, depth FROM dir_summaries WHERE scan_id = ? ORDER BY depth, relative_path;"
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { throw lastSQLiteError() }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_int64(stmt, 1, scanID)
+        var rows: [StoredDirSummary] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            rows.append(StoredDirSummary(
+                path: String(cString: sqlite3_column_text(stmt, 0)),
+                allocatedBytes: UInt64(bitPattern: sqlite3_column_int64(stmt, 1)),
+                depth: Int(sqlite3_column_int(stmt, 2))
+            ))
+        }
+        return rows
     }
 
     private func loadSummariesUnlocked(scanID: Int64) throws -> [String: UInt64] {

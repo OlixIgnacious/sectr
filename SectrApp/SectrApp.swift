@@ -141,12 +141,12 @@ private enum ScreenshotRunner {
             window.center()
             window.makeKeyAndOrderFront(nil)
 
-            if shouldRescan || model.overlay == nil {
+            if shouldRescan || model.tree == nil {
                 model.activeTab = .explorer
                 model.startScan(target: .macintoshHD)
                 // Wait up to 120s for scan completion
                 for _ in 0..<600 {
-                    if !model.isScanning && model.overlay != nil {
+                    if !model.isScanning && model.tree != nil {
                         break
                     }
                     try? await Task.sleep(for: .milliseconds(200))

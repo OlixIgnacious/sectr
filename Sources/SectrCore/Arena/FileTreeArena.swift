@@ -2,117 +2,53 @@ import Darwin
 import Foundation
 import Synchronization
 
-/// Owns an `mmap`'d read-only memory region and calls `munmap` on deallocation.
-public final class MappedRegion: @unchecked Sendable {
-    public let baseAddress: UnsafeRawPointer
-    public let byteCount: Int
-
-    public init(fileURL: URL) throws {
-        let fd = Darwin.open(fileURL.path, O_RDONLY)
-        guard fd >= 0 else {
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .ENOENT)
-        }
-        defer { Darwin.close(fd) }
-
-        var st = stat()
-        guard fstat(fd, &st) == 0 else {
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-        }
-
-        let size = Int(st.st_size)
-        guard size > 0 else {
-            // Empty mapping backed by a 1-byte static pointer so baseAddress is always valid.
-            self.baseAddress = UnsafeRawPointer(bitPattern: 0x1000)!
-            self.byteCount = 0
-            return
-        }
-
-        guard let ptr = Darwin.mmap(nil, size, PROT_READ, MAP_PRIVATE, fd, 0),
-              ptr != MAP_FAILED else {
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .ENOMEM)
-        }
-        self.baseAddress = UnsafeRawPointer(ptr)
-        self.byteCount = size
-    }
-
-    deinit {
-        if byteCount > 0 {
-            Darwin.munmap(UnsafeMutableRawPointer(mutating: baseAddress), byteCount)
-        }
-    }
-}
-
-/// Read-only storage for `FileNode` records, supporting either owned arrays or zero-copy `mmap`.
+/// Read-only storage for `FileNode` records.
 public enum NodeStorage: @unchecked Sendable {
     case owned(ContiguousArray<FileNode>)
-    case mapped(MappedRegion, count: Int)
 
     @inlinable
     public var count: Int {
         switch self {
         case .owned(let array): return array.count
-        case .mapped(_, let count): return count
         }
     }
 
     @inlinable
     public func node(at index: Int32) -> FileNode {
-        let idx = Int(index)
         switch self {
-        case .owned(let array):
-            return array[idx]
-        case .mapped(let region, let count):
-            precondition(idx >= 0 && idx < count, "FileNode index out of bounds")
-            return region.baseAddress
-                .assumingMemoryBound(to: FileNode.self)[idx]
+        case .owned(let array): return array[Int(index)]
         }
     }
 
     @inlinable
     public func withUnsafeBufferPointer<R>(_ body: (UnsafeBufferPointer<FileNode>) throws -> R) rethrows -> R {
         switch self {
-        case .owned(let array):
-            return try array.withUnsafeBufferPointer(body)
-        case .mapped(let region, let count):
-            if count == 0 {
-                return try body(UnsafeBufferPointer(start: nil, count: 0))
-            }
-            let ptr = region.baseAddress.assumingMemoryBound(to: FileNode.self)
-            return try body(UnsafeBufferPointer(start: ptr, count: count))
+        case .owned(let array): return try array.withUnsafeBufferPointer(body)
         }
     }
 }
 
-/// Read-only storage for UTF-8 filenames, supporting either owned byte arrays or zero-copy `mmap`.
+/// Read-only storage for UTF-8 filenames.
 public enum NameStorage: @unchecked Sendable {
     case owned([UInt8])
-    case mapped(MappedRegion, count: Int)
 
     @inlinable
     public var count: Int {
         switch self {
         case .owned(let bytes): return bytes.count
-        case .mapped(_, let count): return count
         }
     }
 
     @inlinable
     public func withUnsafeBufferPointer<R>(_ body: (UnsafeBufferPointer<UInt8>) throws -> R) rethrows -> R {
         switch self {
-        case .owned(let bytes):
-            return try bytes.withUnsafeBufferPointer(body)
-        case .mapped(let region, let count):
-            if count == 0 {
-                return try body(UnsafeBufferPointer(start: nil, count: 0))
-            }
-            let ptr = region.baseAddress.assumingMemoryBound(to: UInt8.self)
-            return try body(UnsafeBufferPointer(start: ptr, count: count))
+        case .owned(let bytes): return try bytes.withUnsafeBufferPointer(body)
         }
     }
 }
 
 /// Scan telemetry and metadata captured alongside the snapshot arena.
-public struct SnapshotMetadata: Sendable, Codable, Equatable {
+public struct SnapshotMetadata: Sendable, Equatable {
     public let rootDisplayPath: String
     public let scanRootPath: String
     public let stripDisplayPrefix: String?
@@ -130,6 +66,9 @@ public struct SnapshotMetadata: Sendable, Codable, Equatable {
     public let scanDurationSeconds: Double
     public let localSnapshotCount: Int
     public let approximatePurgeableBytes: UInt64?
+    /// `true` for a tree rebuilt from the SQLite folder summary at launch: folders only, read-only,
+    /// until the next scan.
+    public let isSummary: Bool
 
     public init(
         rootDisplayPath: String,
@@ -148,7 +87,8 @@ public struct SnapshotMetadata: Sendable, Codable, Equatable {
         lastFSEventID: UInt64 = 0,
         scanDurationSeconds: Double = 0,
         localSnapshotCount: Int = 0,
-        approximatePurgeableBytes: UInt64? = nil
+        approximatePurgeableBytes: UInt64? = nil,
+        isSummary: Bool = false
     ) {
         self.rootDisplayPath = rootDisplayPath
         self.scanRootPath = scanRootPath
@@ -167,10 +107,11 @@ public struct SnapshotMetadata: Sendable, Codable, Equatable {
         self.scanDurationSeconds = scanDurationSeconds
         self.localSnapshotCount = localSnapshotCount
         self.approximatePurgeableBytes = approximatePurgeableBytes
+        self.isSummary = isSummary
     }
 }
 
-/// Immutable, thread-safe snapshot of a filesystem tree backed by packed contiguous arrays or `mmap`.
+/// Immutable, thread-safe snapshot of a filesystem tree backed by packed contiguous arrays.
 public struct DiskSnapshot: Sendable {
     public let arenaID: UUID
     public let nodes: NodeStorage
@@ -793,7 +734,8 @@ public final class FileTreeArenaBuilder: @unchecked Sendable {
             lastFSEventID: metadataBase.lastFSEventID,
             scanDurationSeconds: metadataBase.scanDurationSeconds,
             localSnapshotCount: metadataBase.localSnapshotCount,
-            approximatePurgeableBytes: metadataBase.approximatePurgeableBytes
+            approximatePurgeableBytes: metadataBase.approximatePurgeableBytes,
+            isSummary: metadataBase.isSummary
         )
 
         let snapshot = DiskSnapshot(

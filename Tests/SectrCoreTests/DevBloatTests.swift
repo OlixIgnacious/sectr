@@ -141,7 +141,7 @@ struct DevBloatTests {
             )
         ).snapshot
 
-        let findings = DevBloatScanner.scan(overlay: ArenaOverlay(baseSnapshot: snap))
+        let findings = DevBloatScanner.scan(tree: FileTree(snapshot: snap))
 
         // Expect ONLY 3 matches: outermost project/node_modules, Docker Data (CLI), Xcode Archives (excluded)
         #expect(findings.count == 3)
@@ -213,7 +213,7 @@ struct DevBloatTests {
             )
         ).snapshot
 
-        let findings = DevBloatScanner.scan(overlay: ArenaOverlay(baseSnapshot: snap))
+        let findings = DevBloatScanner.scan(tree: FileTree(snapshot: snap))
         #expect(findings.count == 3)
         #expect(findings.contains(where: { $0.ruleName.contains("Node Package Cache") && $0.safetyTier == .safeCache }))
         #expect(findings.contains(where: { $0.ruleName == "DiffusionBee Models & Data" && $0.safetyTier == .caution }))

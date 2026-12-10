@@ -12,8 +12,8 @@ public enum SectrLog {
     public static let scan = Logger(subsystem: subsystem, category: "scan")
     /// FSEvents batches: what changed, what was ignored, what was rescanned.
     public static let fsevents = Logger(subsystem: subsystem, category: "fsevents")
-    /// Overlay maintenance: idle compaction and snapshot persistence.
-    public static let overlay = Logger(subsystem: subsystem, category: "overlay")
+    /// The tree on screen: subtree refreshes, splices and swaps.
+    public static let tree = Logger(subsystem: subsystem, category: "tree")
     /// Dev & AI Bloat refreshes.
     public static let devBloat = Logger(subsystem: subsystem, category: "devbloat")
     /// Review List and Trash actions, including blocked items.
