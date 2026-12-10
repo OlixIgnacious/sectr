@@ -17,7 +17,7 @@
 
 </div>
 
-Sectr is a fast, native Mac app that scans your disk and shows where your space went, as an interactive chart you can click into. It also lives in your menu bar, tracks how your disk grows over time, and finds leftover developer and AI files that are safe to remove.
+Sectr is a fast, native Mac app that scans your disk and shows where your space went, as an interactive chart you can click into. It explains what things are in plain words, tracks how your disk grows over time, finds leftover developer and AI files that are safe to remove, and lives in your menu bar.
 
 Free for personal use. No accounts, no subscriptions, and nothing leaves your Mac. Learn more at **[sectr.one](https://sectr.one)**.
 
@@ -26,13 +26,14 @@ Free for personal use. No accounts, no subscriptions, and nothing leaves your Ma
 ## What It Does
 
 - **Fast scans.** Scans a whole Mac with millions of files in about half a minute, using little memory.
-- **Clear charts.** Explore your disk as a sunburst or a treemap. Click any folder to zoom in; hover to see its size.
-- **Accurate numbers.** Sizes match Finder. Files that share space on disk (copies and hard links) are counted once, not twice.
-- **Instant reopen.** Your last scan is saved, so the app opens with your results already there.
-- **Stays up to date.** When files are deleted or moved while Sectr is open, the chart updates without a full rescan.
-- **"What ate my disk?"** Compare today's scan with an earlier one to see which folders grew.
-- **Developer & AI cleanup.** Finds build leftovers, package caches, simulators, and downloaded AI models (Ollama, Hugging Face, LM Studio, DiffusionBee), and sorts them by how safe they are to remove.
-- **Menu bar helper.** Shows free space at a glance, can start at login, and can run a scan each day (optionally only when plugged in).
+- **Charts you can explore.** See your disk as **orbs** (each folder an orb, with its biggest items floating around it), a **3D sunburst**, or a **treemap**. Click to go into a folder, click the middle to come back out, hover for sizes. Color by folder, by age, or by status.
+- **"What is this?"** Right-click anything to get a plain-language explanation: what it is, which app made it, and whether it's safe to remove. On Macs with Apple Intelligence (macOS 26 or later) the explanation is written on your Mac, based on what Sectr knows and the file's own details. Elsewhere Sectr answers from its built-in knowledge. Only Sectr's own rules can call something safe to remove.
+- **Accurate numbers.** Sizes match Finder. Files that share space on disk (copies and hard links) are counted once, not twice. Choose between space used on disk and file size in Settings.
+- **Fresh every time you open it.** Sectr shows your last results right away and rescans that location when it opens. While it's open, nothing changes behind your back: the chart only updates when you rescan or act on something. Moving items to the Trash, or putting them back, updates the chart without a full rescan.
+- **"What ate my disk?"** Each scan is kept, so Growth Diff can show how your disk changed: the overall change, a size history chart, and the folders that grew or shrank the most.
+- **Developer & AI cleanup.** Finds build leftovers, package caches, simulators, and downloaded AI models (Ollama, Hugging Face, LM Studio, DiffusionBee), groups them by kind, and sorts them by how safe they are to remove.
+- **Made for macOS.** Liquid Glass controls on macOS 26, a calm sky behind your charts that follows the time of day, and a Settings window for everything else. Respects Reduce Motion.
+- **Menu bar helper.** Shows free space at a glance and can start at login.
 - **Never downloads your iCloud files.** Files stored only in iCloud Drive or other cloud folders stay in the cloud while Sectr scans.
 
 ---
@@ -66,7 +67,7 @@ Free for personal use. No accounts, no subscriptions, and nothing leaves your Ma
 
 ## Install
 
-Requires macOS 15 Sequoia or later on an Apple Silicon Mac (M1 or newer).
+Requires macOS 15 Sequoia or later on an Apple Silicon Mac (M1 or newer). The Liquid Glass design and Apple Intelligence explanations need macOS 26 or later; on earlier versions Sectr uses the standard look and its built-in knowledge.
 
 **With Homebrew:**
 
@@ -89,7 +90,7 @@ To measure your whole disk, Sectr needs Full Disk Access. Without it, Sectr skip
 
 ## Cleaning Up Safely
 
-Sectr never deletes anything on its own. Items you choose go into a review list first, and nothing is removed until you confirm.
+Sectr never deletes anything on its own. Items you choose go into a review list first, and nothing is removed until you confirm. That's true for "What is this?" too: it can suggest adding something to the review list, never more.
 
 | What it finds | Safety level | What happens |
 | :--- | :--- | :--- |
@@ -106,7 +107,7 @@ Sectr never deletes anything on its own. Items you choose go into a review list 
 ### Your privacy
 
 - **No permission pop-ups.** If you haven't given Full Disk Access, Sectr simply skips private folders (Desktop, Documents, Downloads, Mail, Messages, Photos, external drives and so on) instead of asking for each one.
-- **Everything stays on your Mac.** Scans and history are stored locally.
+- **Everything stays on your Mac.** Scans and history are stored locally. "What is this?" explanations are written on your Mac by Apple Intelligence; your file names and folders aren't sent anywhere. You can turn it off in Settings.
 - **Cloud features are off in this version.** Google Drive and S3 support are still being built. Until they're turned on, Sectr doesn't connect to any cloud account and doesn't store anything in your Keychain.
 
 ---
@@ -119,14 +120,13 @@ Measured on one Apple Silicon Mac. Your results will depend on how many files yo
 | :--- | :--- |
 | Scan the entire Mac (3.2 million files, 469 GB) | **34 seconds**, using 384 MB of memory |
 | Scan `/Applications` (555,000 files, 34 GB) | **4.4 seconds**, using 103 MB of memory |
-| Reopen a saved scan | **under 1 millisecond** |
 | Search 555,000 file names | **11–17 milliseconds** |
 
 ---
 
 ## For Developers
 
-You'll need macOS 15 or later and Xcode 16 or later.
+The app runs on macOS 15 or later. To build it you need Xcode 26 or later, because it uses the macOS 26 SDK for Liquid Glass and Apple Intelligence; both are used only when the Mac running Sectr supports them.
 
 ### Run the tests
 
@@ -151,9 +151,7 @@ swift build -c release --product sectr-bench
 | `<folder>` or `--macintosh-hd` | What to scan: a folder, or your whole Mac. Defaults to the current folder. |
 | `--workers <N>` | How many scans to run at once (default 8). |
 | `--search <text>` | Time a file-name search after the scan. |
-| `--save-snapshot <folder>` | Save the scan so it can be reopened later. |
-| `--load-mmap <folder>` | Reopen a saved scan instead of scanning. |
-| `--background` | Scan slowly in the background, like the app's daily scan. |
+| `--background` | Scan slowly, at low priority, in the background. |
 | `--no-clones` | Don't check for files that share space on disk. |
 | `--probe-clones` | Run a quick check of how macOS reports shared files, then exit. |
 
@@ -164,6 +162,10 @@ swift build -c release --product sectr-bench
 ```bash
 xcodebuild -project Sectr.xcodeproj -scheme Sectr -configuration Release -destination 'platform=macOS' build
 ```
+
+There are two schemes: **Sectr** (the direct download) and **Sectr App Store** (sandboxed, scans only the folders you choose). The charts and the sky are drawn with Metal; their shaders are compiled when the app runs, so no extra Metal tools are needed.
+
+For development, `--no-launch-scan` opens Sectr on its saved results without rescanning. This is useful for test builds, which don't have Full Disk Access.
 
 ### Make a release
 
@@ -179,6 +181,8 @@ sectr/
 ├── Sources/SectrCLI/      # The sectr-bench command-line tool
 ├── SectrApp/              # The Mac app and menu bar helper
 ├── Tests/SectrCoreTests/  # Tests
+├── docs/                  # Design reviews and plans
+├── CLAUDE.md, .claude/    # Notes and skills for AI coding assistants
 ├── Casks/sectr.rb         # Homebrew install recipe
 └── scripts/notarize.sh    # Builds and signs a release on your Mac
 ```
