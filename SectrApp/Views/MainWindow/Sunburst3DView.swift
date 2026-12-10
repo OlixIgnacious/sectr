@@ -21,6 +21,8 @@ struct Sunburst3DView: View {
 
     @State private var hovered: SunburstWedge?
     @State private var hoveredColor: Color = .gray
+    @State private var pointer: CGPoint = .zero
+    @AppStorage("sectr.hoverHintsSeen") private var hintsSeen = 0
 
     var body: some View {
         let layout = SunburstLayout.build(tree: tree, zoomRoot: zoomRoot, colorMode: colorMode, showLogicalSizes: showLogicalSizes)
@@ -49,12 +51,24 @@ struct Sunburst3DView: View {
             )
         )
         .overlay(alignment: .bottomLeading) {
-            if let hovered {
-                hoverCard(hovered, total: layout.totalSize)
-                    .padding(14)
-                    .transition(.opacity)
-                    .allowsHitTesting(false)
+            legend(layout)
+                .padding(10)
+        }
+        .onContinuousHover { phase in
+            if case .active(let point) = phase { pointer = point }
+        }
+        .overlay {
+            GeometryReader { geo in
+                if let hovered {
+                    // Beside the pointer, flipped to the other side near the edges.
+                    let flipX = pointer.x > geo.size.width - 330
+                    let flipY = pointer.y > geo.size.height - 120
+                    hoverCard(hovered, total: layout.totalSize)
+                        .position(x: pointer.x + (flipX ? -170 : 170), y: pointer.y + (flipY ? -60 : 60))
+                        .transition(.opacity)
+                }
             }
+            .allowsHitTesting(false)
         }
         .animation(.easeOut(duration: 0.15), value: hovered?.id)
         .accessibilityElement(children: .contain)
@@ -69,6 +83,39 @@ struct Sunburst3DView: View {
         }
     }
 
+    /// The biggest items in the ring around the hub, named, since the chart itself carries no labels.
+    private func legend(_ layout: SunburstLayout) -> some View {
+        let top = (layout.rings.first ?? [])
+            .filter { !$0.isOther && !$0.isVirtual }
+            .sorted { $0.size > $1.size }
+            .prefix(5)
+        return VStack(alignment: .leading, spacing: 2) {
+            ForEach(Array(top)) { wedge in
+                Button {
+                    guard let ref = wedge.ref else { return }
+                    if wedge.isDirectory { onDrillDown(ref) } else { onSelect(ref) }
+                } label: {
+                    HStack(spacing: 6) {
+                        Circle().fill(wedge.fillColor).frame(width: 8, height: 8)
+                        Text(wedge.name).lineLimit(1).truncationMode(.middle)
+                        Text(SizeFormatter.string(fromBytes: wedge.size))
+                            .foregroundStyle(.secondary).monospacedDigit()
+                    }
+                    .font(.sectrCaption)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .frame(maxWidth: 220, alignment: .leading)
+        .padding(.vertical, 4)
+        .sectrGlass(in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .opacity(top.isEmpty ? 0 : 1)
+        .accessibilityHidden(true)
+    }
+
     private func hoverCard(_ wedge: SunburstWedge, total: UInt64) -> some View {
         let share = Double(wedge.size) / Double(max(1, total))
         return VStack(alignment: .leading, spacing: 4) {
@@ -81,9 +128,12 @@ struct Sunburst3DView: View {
             }
             Text("\(SizeFormatter.string(fromBytes: wedge.size)) · \(share < 0.01 ? "< 1" : "\(Int((share * 100).rounded()))") % of this folder")
                 .font(.callout.monospacedDigit())
-            Text(wedge.isDirectory ? "Click to open · Right-click: What Is This?" : "Right-click: What Is This?")
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
+            if hintsSeen < 30 {
+                Text(wedge.isDirectory ? "Click to open · Right-click: What Is This?" : "Right-click: What Is This?")
+                    .font(.sectrCaption)
+                    .foregroundStyle(.secondary)
+                    .onAppear { hintsSeen += 1 }
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
@@ -267,7 +317,7 @@ final class Sunburst3DNSView: NSView, MTKViewDelegate {
     private var lift: Float = 0
     private var trackingArea: NSTrackingArea?
     private var isOnScreen = false
-    private let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     override init(frame: NSRect) {
         super.init(frame: frame)

@@ -31,7 +31,7 @@ public struct MenuBarPopoverView: View {
                     if let cap = monitor.volumeCapacity, cap.totalBytes > 0 {
                         let pct = Int((Double(cap.usedBytes) / Double(cap.totalBytes)) * 100)
                         Text("\(pct)% of \(SizeFormatter.string(fromBytes: cap.totalBytes)) used")
-                            .font(.caption2)
+                            .font(.sectrCaption)
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -58,7 +58,7 @@ public struct MenuBarPopoverView: View {
                             .fontWeight(.semibold)
                             .foregroundStyle(.primary)
                     }
-                    .font(.caption.monospacedDigit())
+                    .font(.sectrCaption.monospacedDigit())
                     .foregroundStyle(.secondary)
                 }
                 .padding(10)
@@ -68,13 +68,13 @@ public struct MenuBarPopoverView: View {
             if let lastSnap = model.tree?.snapshot {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Last scan: \(lastSnap.metadata.rootDisplayPath)")
-                        .font(.caption.weight(.medium))
+                        .font(.sectrCaption.weight(.medium))
                     Text("\(lastSnap.nodeCount.formatted()) entries • \(lastSnap.metadata.timestamp.formatted(date: .abbreviated, time: .shortened))")
-                        .font(.caption2)
+                        .font(.sectrCaption)
                         .foregroundStyle(.secondary)
                     if let growth = model.latestGrowthHeadline {
                         Text("Since previous scan: \(growth)")
-                            .font(.caption2)
+                            .font(.sectrCaption)
                             .foregroundStyle(.orange)
                             .lineLimit(1)
                     }
@@ -141,7 +141,7 @@ public struct MenuBarPopoverView: View {
                         Spacer()
                         if model.totalReclaimableBloatBytes > 0 {
                             Text(SizeFormatter.string(fromBytes: model.totalReclaimableBloatBytes))
-                                .font(.caption2.monospacedDigit())
+                                .font(.sectrCaption.monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -157,7 +157,7 @@ public struct MenuBarPopoverView: View {
                 Toggle("Launch at Login", isOn: $monitor.launchAtLogin)
                 Toggle("Show Free Space in Menu Bar", isOn: $monitor.showFreeSpaceInMenuBar)
             }
-            .font(.caption)
+            .font(.sectrCaption)
             .toggleStyle(.switch)
             .controlSize(.mini)
 
@@ -165,14 +165,14 @@ public struct MenuBarPopoverView: View {
 
             HStack {
                 Text("Sectr \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""))")
-                    .font(.caption2)
+                    .font(.sectrCaption)
                     .foregroundStyle(.tertiary)
                 Spacer()
                 Button("Quit Sectr") {
                     NSApp.terminate(nil)
                 }
                 .buttonStyle(.plain)
-                .font(.caption)
+                .font(.sectrCaption)
                 .foregroundStyle(.secondary)
             }
         }

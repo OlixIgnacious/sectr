@@ -158,6 +158,8 @@ struct OrbHoverCard: View {
     let isSummary: Bool
     /// Shown for a sector of the centre orb, where a click goes back up instead of opening the item.
     var hintOverride: String? = nil
+    /// The usage hint fades away once you've seen it a few times.
+    @AppStorage("sectr.hoverHintsSeen") private var hintsSeen = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -174,7 +176,7 @@ struct OrbHoverCard: View {
                 .font(.callout.monospacedDigit())
             if let details {
                 Text(details)
-                    .font(.caption)
+                    .font(.sectrCaption)
                     .foregroundStyle(.secondary)
             }
             if item.isCloud || item.isDevBloat {
@@ -182,14 +184,15 @@ struct OrbHoverCard: View {
                     if item.isCloud { Label("In iCloud", systemImage: "icloud") }
                     if item.isDevBloat { Label("Dev & AI Bloat", systemImage: "hammer") }
                 }
-                .font(.caption)
+                .font(.sectrCaption)
                 .foregroundStyle(.secondary)
             }
-            if let hint {
+            if let hint, hintsSeen < 30 {
                 Text(hint)
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                    .font(.sectrCaption)
+                    .foregroundStyle(.secondary)
                     .padding(.top, 1)
+                    .onAppear { hintsSeen += 1 }
             }
         }
         .padding(.horizontal, 14)
@@ -329,7 +332,7 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
     private var clock: Double = 0
     private var lastFrame = CACurrentMediaTime()
     private var isOnScreen = false
-    private let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     private var trackingArea: NSTrackingArea?
     /// The glass hover card, its target, and the pending show (it waits a moment so passing over orbs stays quiet).
     private var card: PassthroughHostingView<AnyView>?

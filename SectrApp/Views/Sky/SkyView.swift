@@ -119,7 +119,7 @@ final class SkyDriver: NSObject, MTKViewDelegate {
     private var lastFrame = CACurrentMediaTime()
     private var minuteTimer: Timer?
     private weak var view: MTKView?
-    private let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     func attach(to view: DotOrbMTKView) {
         self.view = view
@@ -280,7 +280,7 @@ final class SkyDriver: NSObject, MTKViewDelegate {
                     float size = layer == 0 ? 0.55 : 0.9;
                     float twinkle = 0.55 + 0.45 * sin(u.time * (0.7 + 1.6 * h.y) + h.z * 40.0);
                     float a = smoothstep(size + 0.9, 0.0, d) * twinkle * (1.0 - smoothstep(0.55, 0.95, uv.y));
-                    c += float3(0.75, 0.82, 1.0) * a * u.stars * (layer == 0 ? 0.55 : 0.85);
+                    c += float3(0.75, 0.82, 1.0) * a * u.stars * (layer == 0 ? 0.35 : 0.55);
                 }
             }
         }

@@ -82,10 +82,10 @@ public struct SnapshotDiffView: View {
                         Image(systemName: delta > 0 ? "arrow.up.right" : delta < 0 ? "arrow.down.right" : "equal")
                             .font(.system(size: 26, weight: .bold))
                         Text(delta == 0 ? "No change" : SizeFormatter.signedString(fromDelta: delta))
-                            .font(.system(size: 40, weight: .bold, design: .rounded).monospacedDigit())
+                            .font(.sectrDisplay.monospacedDigit())
                             .contentTransition(.numericText())
                     }
-                    .foregroundStyle(delta > 0 ? Color.orange : delta < 0 ? Color.green : Color.primary)
+                    .foregroundStyle(delta > 0 ? Color.sectrGrowth : delta < 0 ? Color.sectrShrink : Color.primary)
                     Text("\(grew) folder\(grew == 1 ? "" : "s") grew · \(shrank) shrank or went away")
                         .font(.callout)
                         .foregroundStyle(.secondary)
@@ -112,7 +112,7 @@ public struct SnapshotDiffView: View {
         let chosen = model.storedScans.first { $0.id == selection.wrappedValue }
         return HStack(spacing: 8) {
             Text(title)
-                .font(.caption)
+                .font(.sectrCaption)
                 .foregroundStyle(.secondary)
             Menu {
                 ForEach(model.storedScans) { scan in
@@ -148,7 +148,7 @@ public struct SnapshotDiffView: View {
                         .symbolSize(60)
                         .annotation(position: .top, spacing: 4) {
                             Text(SizeFormatter.string(fromBytes: scan.totalAllocated))
-                                .font(.caption2.monospacedDigit())
+                                .font(.sectrCaption.monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
                 }
@@ -205,7 +205,7 @@ public struct SnapshotDiffView: View {
             .sectrGlass()
             Spacer()
             Text("Tracks the top 4 folder levels and any folder of 50 MB or more")
-                .font(.caption)
+                .font(.sectrCaption)
                 .foregroundStyle(.tertiary)
         }
     }
@@ -240,12 +240,12 @@ public struct SnapshotDiffView: View {
         } else {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .top, spacing: 14) {
-                    barCard("Grew the most", entries: grew, color: .orange)
-                    barCard("Shrank the most", entries: shrank, color: .green)
+                    barCard("Grew the most", entries: grew, color: .sectrGrowth)
+                    barCard("Shrank the most", entries: shrank, color: .sectrShrink)
                 }
                 VStack(spacing: 14) {
-                    barCard("Grew the most", entries: grew, color: .orange)
-                    barCard("Shrank the most", entries: shrank, color: .green)
+                    barCard("Grew the most", entries: grew, color: .sectrGrowth)
+                    barCard("Shrank the most", entries: shrank, color: .sectrShrink)
                 }
             }
             Button {
@@ -371,7 +371,7 @@ public struct SnapshotDiffView: View {
     private func changeRow(_ entry: SnapshotDiffEntry, fraction: Double) -> some View {
         let name = (entry.relativePath as NSString).lastPathComponent
         let parent = (entry.relativePath as NSString).deletingLastPathComponent
-        let color: Color = entry.isGrowth ? .orange : .green
+        let color: Color = entry.isGrowth ? .sectrGrowth : .sectrShrink
         let pill: String? = switch entry.kind {
         case .changed: nil
         case .grewPastThreshold: "New large folder"
@@ -392,7 +392,7 @@ public struct SnapshotDiffView: View {
                         .lineLimit(1)
                     if let pill {
                         Text(pill)
-                            .font(.caption2.weight(.medium))
+                            .font(.sectrCaption.weight(.medium))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1)
                             .background(color.opacity(0.15), in: Capsule())
@@ -400,7 +400,7 @@ public struct SnapshotDiffView: View {
                     }
                 }
                 Text(parent)
-                    .font(.caption)
+                    .font(.sectrCaption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.head)
@@ -420,10 +420,10 @@ public struct SnapshotDiffView: View {
 
             VStack(alignment: .trailing, spacing: 2) {
                 Text(deltaText(entry))
-                    .font(.system(size: 15, weight: .semibold, design: .rounded).monospacedDigit())
+                    .font(.sectrValue.monospacedDigit())
                     .foregroundStyle(color)
                 Text(beforeAfter(entry))
-                    .font(.caption.monospacedDigit())
+                    .font(.sectrCaption.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
         }

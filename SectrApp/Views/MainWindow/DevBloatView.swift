@@ -142,7 +142,7 @@ public struct DevBloatView: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                     Text(SizeFormatter.string(fromBytes: model.totalReclaimableBloatBytes))
-                        .font(.system(size: 40, weight: .bold, design: .rounded).monospacedDigit())
+                        .font(.sectrDisplay.monospacedDigit())
                         .contentTransition(.numericText())
                     Text(safeBytes > 0
                          ? "\(nonExcluded.count) items · \(SizeFormatter.string(fromBytes: safeBytes)) is cache that rebuilds itself"
@@ -249,7 +249,7 @@ public struct DevBloatView: View {
                     Text(category.rawValue)
                         .font(.headline)
                     Text(SizeFormatter.string(fromBytes: total))
-                        .font(.system(size: 26, weight: .bold, design: .rounded).monospacedDigit())
+                        .font(.sectrHero.monospacedDigit())
                 }
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
@@ -259,7 +259,7 @@ public struct DevBloatView: View {
                 }
                 .frame(height: 6)
                 Text(tileSummary(count: items.count, safe: safe, biggest: biggest))
-                    .font(.caption)
+                    .font(.sectrCaption)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -331,12 +331,12 @@ public struct DevBloatView: View {
                     Text(category.rawValue)
                         .font(.headline)
                     Text("\(items.count) item\(items.count == 1 ? "" : "s") · \(Int((min(1, share) * 100).rounded())) % of the total")
-                        .font(.caption)
+                        .font(.sectrCaption)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
                 Text(SizeFormatter.string(fromBytes: total))
-                    .font(.system(size: 20, weight: .semibold, design: .rounded).monospacedDigit())
+                    .font(.sectrValueLarge.monospacedDigit())
             }
             .padding(.bottom, 12)
 
@@ -384,7 +384,7 @@ public struct DevBloatView: View {
 
                         if let age = finding.formattedAge {
                             Text(age)
-                                .font(.caption2)
+                                .font(.sectrCaption)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 1)
                                 .background(
@@ -396,7 +396,7 @@ public struct DevBloatView: View {
 
                         if finding.excludedByDefault {
                             Text("Excluded by default")
-                                .font(.caption2)
+                                .font(.sectrCaption)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 1)
                                 .background(Color.secondary.opacity(0.18), in: Capsule())
@@ -404,7 +404,7 @@ public struct DevBloatView: View {
                     }
 
                     Text(finding.displayPath)
-                        .font(.caption)
+                        .font(.sectrCaption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.head)
@@ -423,7 +423,7 @@ public struct DevBloatView: View {
 
                     if let note = warningNote(for: finding.action) {
                         Text(note)
-                            .font(.caption2)
+                            .font(.sectrCaption)
                             .foregroundStyle(.orange)
                     }
                 }
@@ -431,7 +431,7 @@ public struct DevBloatView: View {
                 Spacer()
 
                 Text(SizeFormatter.string(fromBytes: finding.allocatedSize))
-                    .font(.system(size: 15, weight: .semibold, design: .rounded).monospacedDigit())
+                    .font(.sectrValue.monospacedDigit())
                     .frame(minWidth: 70, alignment: .trailing)
 
                 actionControl(for: finding)
@@ -443,13 +443,13 @@ public struct DevBloatView: View {
                     ForEach(model.ollamaModels) { m in
                         HStack {
                             Image(systemName: "cpu")
-                                .font(.caption2)
+                                .font(.sectrCaption)
                                 .foregroundStyle(.secondary)
                             Text(m.name)
-                                .font(.caption.monospaced())
+                                .font(.sectrCaption.monospaced())
                             Spacer()
                             Text(m.sizeLabel)
-                                .font(.caption.monospacedDigit())
+                                .font(.sectrCaption.monospacedDigit())
                                 .foregroundStyle(.secondary)
                             if model.isAppStoreEdition {
                                 Button("Copy `rm`") {
@@ -496,7 +496,7 @@ public struct DevBloatView: View {
         case .caution: .orange
         }
         return Text(tier.rawValue)
-            .font(.caption2.weight(.medium))
+            .font(.sectrCaption.weight(.medium))
             .padding(.horizontal, 6)
             .padding(.vertical, 1)
             .background(color.opacity(0.16), in: Capsule())
@@ -588,10 +588,10 @@ public struct DevBloatView: View {
                 .foregroundStyle(res.exitCode == 0 ? .green : .orange)
             VStack(alignment: .leading, spacing: 3) {
                 Text(res.advisoryMessage.isEmpty ? "Command exited with code \(res.exitCode)" : res.advisoryMessage)
-                    .font(.caption.weight(.medium))
+                    .font(.sectrCaption.weight(.medium))
                 if !res.output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Text(res.output.trimmingCharacters(in: .whitespacesAndNewlines))
-                        .font(.caption2.monospaced())
+                        .font(.sectrCaption.monospaced())
                         .foregroundStyle(.secondary)
                         .lineLimit(3)
                 }
@@ -601,7 +601,7 @@ public struct DevBloatView: View {
                 model.cliCleanupResult = nil
             }
             .buttonStyle(.plain)
-            .font(.caption)
+            .font(.sectrCaption)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
@@ -639,9 +639,9 @@ private struct CategoryRing: View {
             }
             VStack(spacing: 0) {
                 Text(label)
-                    .font(.system(size: 17, weight: .bold, design: .rounded).monospacedDigit())
+                    .font(.sectrTitle.monospacedDigit())
                 Text("reclaimable")
-                    .font(.caption2)
+                    .font(.sectrCaption)
                     .foregroundStyle(.secondary)
             }
         }
@@ -667,7 +667,7 @@ private struct FlowLegend: View {
                 Text(item.1).foregroundStyle(.secondary)
                 Text(item.2).monospacedDigit()
             }
-            .font(.caption)
+            .font(.sectrCaption)
         }
     }
 }
