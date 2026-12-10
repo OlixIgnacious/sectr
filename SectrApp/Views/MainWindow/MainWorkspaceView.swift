@@ -682,7 +682,7 @@ public struct MainWorkspaceView: View {
     }
 
     private func refreshDiskCapacity() {
-        let fresh = VolumeTelemetry.statfsCapacity(path: "/")
+        let fresh = model.demoCapacity ?? VolumeTelemetry.statfsCapacity(path: "/")
         // More than 100 MB newly available: something was cleaned up, so let the orb settle for a moment.
         if let old = diskCapacity, let fresh, fresh.availableBytes > old.availableBytes + 100_000_000 {
             calmUntil = Date().addingTimeInterval(8)

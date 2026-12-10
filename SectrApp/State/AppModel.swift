@@ -246,6 +246,7 @@ public final class AppModel {
     }
 
     public init() {
+        if Self.isDemo { Permissions.homeDirectoryOverride = DemoDisk.home }
         #if APP_STORE
         DistributionProfile.configure(.appStore)
         self.fdaGranted = true
@@ -254,13 +255,17 @@ public final class AppModel {
         DistributionProfile.configure(.direct)
         self.fdaGranted = Permissions.hasFullDiskAccess()
         #endif
-        self.snapshotStore = try? SnapshotStore()
+        self.snapshotStore = Self.isDemo ? Self.makeDemoStore() : try? SnapshotStore()
         if FeatureFlags.cloudAuditEnabled {
             self.s3Configs = KeychainStore.load([S3Credentials].self, account: "s3-configs-list") ?? []
             self.googleDriveTokens = KeychainStore.load(GoogleDriveTokens.self, account: GoogleDriveProvider.keychainAccount)
             self.driveForDesktopDetected = !GoogleDriveProvider.detectDriveForDesktopDirectories().isEmpty
         }
-        loadSummaryAtLaunch()
+        if Self.isDemo {
+            installDemo()
+        } else {
+            loadSummaryAtLaunch()
+        }
         refreshStoredScansAndDiff()
 
         #if !APP_STORE
@@ -277,6 +282,7 @@ public final class AppModel {
     }
 
     public func refreshFDAStatus() {
+        guard !Self.isDemo else { return }
         #if !APP_STORE
         fdaGranted = Permissions.hasFullDiskAccess()
         #endif
@@ -317,6 +323,10 @@ public final class AppModel {
     }
 
     public func startScan(target: ScanTarget, workers: Int = 8, qos: ScanQoS = .userInitiated) {
+        guard !Self.isDemo else {
+            lastActionMessage = "This is the demo Mac: scanning is off."
+            return
+        }
         #if APP_STORE
         let resolvedTarget: ScanTarget
         switch target {
@@ -483,6 +493,39 @@ public final class AppModel {
         scanPreflightMessage = nil
         isScanning = false
         isBackgroundThrottledScan = false
+    }
+
+    // MARK: - Demo Mac (`--demo`), for screenshots
+
+    /// `--demo`: Sectr shows an invented Mac (`DemoDisk`) instead of this one. Its scan history is a
+    /// temporary database seeded with four earlier demo weeks, and nothing on this Mac is scanned, moved or
+    /// queried (no rescan, no Trash, no Ollama). Used to take README and App Store screenshots.
+    nonisolated public static let isDemo = CommandLine.arguments.contains("--demo")
+
+    /// The demo Mac's disk instead of this one's, for the sidebar orb and the menu bar.
+    public var demoCapacity: VolumeCapacity? { Self.isDemo ? DemoDisk.capacity : nil }
+
+    private static func makeDemoStore() -> SnapshotStore? {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("SectrDemo", isDirectory: true)
+        try? FileManager.default.removeItem(at: directory)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        guard let store = try? SnapshotStore(databaseURL: directory.appendingPathComponent("snapshots.sqlite")) else { return nil }
+        for week in 0..<4 { _ = try? store.record(snapshot: DemoDisk.snapshot(week: week), scanKind: .full) }
+        return store
+    }
+
+    private func installDemo() {
+        let snapshot = DemoDisk.snapshot(week: 4)
+        _ = try? snapshotStore?.record(snapshot: snapshot, scanKind: .full)
+        installSnapshot(snapshot)
+        fdaGranted = true
+        // `-SectrDemoExplain /Users/alex/…` opens What Is This? for that item, for its screenshot.
+        if let path = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)["SectrDemoExplain"] as? String {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1.5))
+                if let ref = tree?.resolveRef(forDiskPath: "/System/Volumes/Data" + path) { explain(ref) }
+            }
+        }
     }
 
     /// The one automatic scan: when Sectr starts, it rescans the location it scanned last, so what's on
@@ -679,6 +722,11 @@ public final class AppModel {
 
     public func recycleReviewItems() {
         guard !reviewItems.isEmpty else { return }
+        guard !Self.isDemo else {
+            isConfirmingTrash = false
+            lastActionMessage = "This is the demo Mac: nothing was moved."
+            return
+        }
         // Re-check at the last moment, in case an item reached the list some other way.
         let ownData = Self.ownDataExclusionPaths
         let blocked = reviewItems.filter { DeletionGuard.protectionReason(forPath: $0.diskPath, ownDataDirectories: ownData) != nil }
@@ -1114,7 +1162,8 @@ public final class AppModel {
             let findings = DevBloatScanner.scan(tree: tree)
             SectrLog.devBloat.info("Dev & AI Bloat refresh #\(generation, privacy: .public): \(findings.count, privacy: .public) findings in \(SectrLog.elapsedMs(since: bloatStart), privacy: .public) ms")
             let hasOllama = findings.contains { $0.ruleName == "Ollama Local Models" }
-            let models = hasOllama ? await DevBloatScanner.fetchOllamaModels() : []
+            // The demo Mac lists invented models; asking Ollama would show this Mac's real ones.
+            let models = !hasOllama ? [] : Self.isDemo ? DemoDisk.ollamaModels : await DevBloatScanner.fetchOllamaModels()
             await MainActor.run { [weak self] in
                 guard let self, self.devBloatGeneration == generation else { return }
                 self.devBloatFindings = Self.stableMerge(old: self.devBloatFindings, new: findings)
@@ -1156,6 +1205,7 @@ public final class AppModel {
     }
 
     public func removeOllamaModel(_ modelName: String) {
+        guard !Self.isDemo else { lastActionMessage = "This is the demo Mac: nothing was removed."; return }
         guard let exe = DevBloatScanner.resolveToolPath(candidates: [
             "/usr/local/bin/ollama",
             "/opt/homebrew/bin/ollama",
@@ -1169,6 +1219,7 @@ public final class AppModel {
     }
 
     public func runDevCLICleanup(executablePath: String, arguments: [String]) {
+        guard !Self.isDemo else { lastActionMessage = "This is the demo Mac: nothing was run."; return }
         Task {
             let res = await DevBloatScanner.runCLICleanup(executablePath: executablePath, arguments: arguments)
             self.cliCleanupResult = res

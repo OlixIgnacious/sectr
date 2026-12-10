@@ -2,8 +2,13 @@ import Foundation
 
 /// Full Disk Access detection and non-FDA TCC-safe path exclusion rules.
 public enum Permissions {
+    /// The demo Mac (`--demo`) pretends its home is `DemoDisk.home`, so the deletion guard and Sectr's
+    /// location rules treat `/Users/alex` as home. Set once at launch, before anything reads it.
+    nonisolated(unsafe) public static var homeDirectoryOverride: String?
+
     /// Resolves the actual user home directory even inside an App Sandbox container.
     public static func realHomeDirectory() -> String {
+        if let homeDirectoryOverride { return homeDirectoryOverride }
         if let pw = getpwuid(getuid()), let dir = pw.pointee.pw_dir {
             return String(cString: dir)
         }
