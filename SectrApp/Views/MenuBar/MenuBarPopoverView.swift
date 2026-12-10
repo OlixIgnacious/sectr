@@ -156,11 +156,6 @@ public struct MenuBarPopoverView: View {
             VStack(alignment: .leading, spacing: 7) {
                 Toggle("Launch at Login", isOn: $monitor.launchAtLogin)
                 Toggle("Show Free Space in Menu Bar", isOn: $monitor.showFreeSpaceInMenuBar)
-                Toggle("Daily Background Scan", isOn: $monitor.backgroundDailyScanEnabled)
-                if monitor.backgroundDailyScanEnabled {
-                    Toggle("Only on AC Power", isOn: $monitor.backgroundACOnly)
-                        .padding(.leading, 16)
-                }
             }
             .font(.caption)
             .toggleStyle(.switch)

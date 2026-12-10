@@ -164,7 +164,6 @@ public final class AppModel {
     nonisolated static let autoRefreshBatchLimit = 2_000
     /// Past this many marked folders, marks collapse to the top-level folders that contain them.
     nonisolated static let maxStalePaths = 500
-    private var isBackgroundSummaryScanRunning: Bool = false
     /// Only the newest scan-list load and diff may publish (they finish off the main actor).
     private var storedScansGeneration: UInt64 = 0
     private var diffGeneration: UInt64 = 0
@@ -260,6 +259,7 @@ public final class AppModel {
             guard let summary, tree == nil, !isScanning else { return }
             SectrLog.scan.info("Showing the stored summary of \(summary.metadata.rootDisplayPath, privacy: .public) from \(summary.metadata.timestamp, privacy: .public): \(summary.nodeCount, privacy: .public) folders")
             installSnapshot(summary)
+            rescanAtLaunch()
         }
     }
 
@@ -432,54 +432,21 @@ public final class AppModel {
         isBackgroundThrottledScan = false
     }
 
-    /// Daily background scan: a low-priority, summary-only scan of the last scanned root.
-    /// It records a Growth Diff entry in SQLite and never replaces the tree on screen.
-    /// Returns when the scan has finished (so the scheduler's completion is reported honestly).
-    public func runBackgroundIncrementalOrFullScan() async {
-        guard !isScanning, !isBackgroundSummaryScanRunning else {
-            SectrLog.scan.info("Background scan skipped: a scan is already running")
-            return
-        }
-        guard let target = lastScanTarget else {
-            SectrLog.scan.info("Background scan skipped: nothing scanned yet")
-            return
-        }
+    /// The one automatic scan: when Sectr starts, it rescans the location it scanned last, so what's on
+    /// screen is current. Nothing else rescans or refreshes on its own (see `watchesFileChanges`).
+    /// In the App Store edition only a location the user still grants is rescanned, so it never prompts.
+    private func rescanAtLaunch() {
+        guard !isScanning, let target = lastScanTarget else { return }
         #if APP_STORE
-        // Only rescan a location the user granted; never prompt from the background.
-        if case .folder(let url) = target {
-            guard let saved = bookmarks.grantedLocations.first(where: {
-                $0.url.standardizedFileURL.path == url.standardizedFileURL.path
-            }) else {
-                SectrLog.scan.info("Background scan skipped: \(url.path, privacy: .public) is no longer granted")
-                return
-            }
-            bookmarks.ensureAccess(for: saved.url)
+        guard case .folder(let url) = target,
+              bookmarks.grantedLocations.contains(where: { $0.url.standardizedFileURL.path == url.standardizedFileURL.path })
+        else {
+            SectrLog.scan.info("No rescan at launch: the last location is no longer granted")
+            return
         }
         #endif
-
-        isBackgroundSummaryScanRunning = true
-        defer { isBackgroundSummaryScanRunning = false }
-        let start = ContinuousClock.now
-        SectrLog.scan.info("Background summary scan started")
-        let options = ScanOptions(
-            workerCount: 4,
-            skipTCCProtectedWhenNoFDA: !isAppStoreEdition,
-            enableCloneAccounting: true,
-            includeTelemetryVirtualSlices: false,
-            qos: .backgroundThrottled
-        )
-        do {
-            let snapshot = try await LocalAPFSScanner().scan(target: target, options: options)
-            if let store = snapshotStore {
-                _ = try await Task.detached(priority: .background) {
-                    try store.record(snapshot: snapshot, scanKind: .full)
-                }.value
-                refreshStoredScansAndDiff()
-            }
-            SectrLog.scan.info("Background summary scan finished: \(snapshot.nodeCount, privacy: .public) entries in \(SectrLog.elapsedMs(since: start), privacy: .public) ms")
-        } catch {
-            SectrLog.scan.error("Background summary scan failed: \(error.localizedDescription, privacy: .public)")
-        }
+        SectrLog.scan.info("Rescanning the last location at launch")
+        rescan()
     }
 
     private func installSnapshot(_ snapshot: DiskSnapshot) {
@@ -853,9 +820,14 @@ public final class AppModel {
         updateWatcher()
     }
 
+    /// Off: the tree on screen changes only when you scan, rescan, refresh a folder or act on it in
+    /// Sectr (Move to Trash, Put Back, evict), never because files changed behind it. Sectr rescans
+    /// the last location when it starts instead. The watcher code stays for if this comes back.
+    static let watchesFileChanges = false
+
     private func updateWatcher() {
         let root = tree?.metadata.scanRootPath ?? ""
-        let shouldWatch = isMainWindowVisible && root.hasPrefix("/") && processedEventID > 0
+        let shouldWatch = Self.watchesFileChanges && isMainWindowVisible && root.hasPrefix("/") && processedEventID > 0
         guard shouldWatch else {
             if let watcher = fsWatcher {
                 watcher.stop()
