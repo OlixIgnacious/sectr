@@ -96,7 +96,7 @@ struct Sunburst3DView: View {
                     if wedge.isDirectory { onDrillDown(ref) } else { onSelect(ref) }
                 } label: {
                     HStack(spacing: 6) {
-                        Circle().fill(wedge.fillColor).frame(width: 8, height: 8)
+                        Circle().fill(swatch(wedge, in: layout)).frame(width: 8, height: 8)
                         Text(wedge.name).lineLimit(1).truncationMode(.middle)
                         Text(SizeFormatter.string(fromBytes: wedge.size))
                             .foregroundStyle(.secondary).monospacedDigit()
@@ -114,6 +114,18 @@ struct Sunburst3DView: View {
         .sectrGlass(in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .opacity(top.isEmpty ? 0 : 1)
         .accessibilityHidden(true)
+    }
+
+    /// The colour the wedge is drawn in: By Folder uses the per-folder palette of the 3D rings
+    /// (`Cake.build`), not the flat chart's colour.
+    private func swatch(_ wedge: SunburstWedge, in layout: SunburstLayout) -> Color {
+        guard layout.key.colorMode == .folders else { return wedge.fillColor }
+        let ring = layout.rings.first ?? []
+        let family = ring.firstIndex { $0.id == wedge.id } ?? 0
+        let sibling = ring.prefix(family).filter { $0.endAngle - $0.startAngle >= 0.014 }.count
+        let palette = OrbExplorerFolder.palette
+        let c = OrbExplorerFolder.linearRGB(palette[family % palette.count]) * (sibling % 2 == 0 ? 1 : 0.88)
+        return Color(.sRGBLinear, red: Double(c.x), green: Double(c.y), blue: Double(c.z))
     }
 
     private func hoverCard(_ wedge: SunburstWedge, total: UInt64) -> some View {

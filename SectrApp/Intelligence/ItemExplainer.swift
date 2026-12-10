@@ -394,6 +394,9 @@ final class ItemExplainer {
             // If the verdict was made stricter, the model's reason no longer fits it.
             let finalReason: String? = verdict == wanted ? reason : {
                 if let protection = facts.protectionReason { return "Sectr protects it: it's \(protection)." }
+                if verdict == .reviewFirst, facts.bloatTier == .caution {
+                    return "It can be downloaded or rebuilt again, but that can take a long time: check what's inside first."
+                }
                 return verdict == .reviewFirst
                     ? "Sectr can't confirm it's rebuilt automatically, so look inside before removing it."
                     : facts.known?.note
