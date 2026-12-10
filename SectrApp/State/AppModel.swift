@@ -104,6 +104,17 @@ public final class AppModel {
     public var reviewItems: [ReviewItem] = []
     public var isReviewListExpanded: Bool = false
 
+    /// "What is this?" for one item; the main window answers it in a glass panel.
+    public struct ExplainRequest: Equatable, Sendable {
+        public let id = UUID()
+        public let ref: NodeRef
+    }
+    public var explainRequest: ExplainRequest?
+
+    public func explain(_ ref: NodeRef) {
+        explainRequest = ExplainRequest(ref: ref)
+    }
+
     public var isScanning: Bool = false
     public var isBackgroundThrottledScan: Bool = false
     public var scanProgress: ScanProgress?

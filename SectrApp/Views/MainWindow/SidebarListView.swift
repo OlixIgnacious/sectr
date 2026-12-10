@@ -125,6 +125,10 @@ public struct SidebarListView: View {
                     }
                 }
                 .contextMenu {
+                    if node?.isVirtual == false {
+                        Button("What Is This?") { model.explain(ref) }
+                        Divider()
+                    }
                     if node?.isDirectory == true {
                         Button("Zoom In") { model.drillDown(to: ref) }
                     }
@@ -188,6 +192,8 @@ public struct SidebarListView: View {
                         }
                     }
                     .contextMenu {
+                        Button("What Is This?") { model.explain(match.ref) }
+                        Divider()
                         Button("Add to Review List") { model.addToReviewList(match.ref) }
                             .disabled(model.isShowingSummary)
                         Button("Reveal in Finder") {

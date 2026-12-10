@@ -364,6 +364,8 @@ public struct DevBloatView: View {
         }
         .padding(.vertical, 4)
         .contextMenu {
+            Button("What Is This?") { model.explain(finding.ref) }
+            Divider()
             Button("Reveal in Finder") {
                 FileActions.revealInFinder(path: finding.diskPath)
             }

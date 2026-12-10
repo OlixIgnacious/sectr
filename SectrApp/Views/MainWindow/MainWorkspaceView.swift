@@ -15,6 +15,7 @@ public struct MainWorkspaceView: View {
     /// The item list beside the chart (an inspector column); remembered between launches.
     @AppStorage("showsItemInspector") private var showsItemInspector = true
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    @State private var explainer = ItemExplainer()
 
     public init(model: AppModel) {
         self.model = model
@@ -124,6 +125,11 @@ public struct MainWorkspaceView: View {
         .searchable(text: $model.searchQuery, placement: .toolbar, prompt: "Search files")
     }
 
+    private func closeExplanation() {
+        explainer.close()
+        model.explainRequest = nil
+    }
+
     // MARK: - Layout
 
     /// The glass sidebar: the startup-disk orb above the sections of the app.
@@ -169,12 +175,12 @@ public struct MainWorkspaceView: View {
         }
     }
 
+    /// Only the toolbar button changes the remembered choice: SwiftUI also writes `false` here when it
+    /// hides the column itself (during a scan, on a tab without a chart), which must not stick.
     private var inspectorBinding: Binding<Bool> {
         Binding(
             get: { showsInspectorColumn && showsItemInspector },
-            set: { newValue in
-                if showsInspectorColumn { showsItemInspector = newValue }
-            }
+            set: { _ in }
         )
     }
 
@@ -183,6 +189,28 @@ public struct MainWorkspaceView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             // Notices, status and the Review List float on glass over the bottom of the content.
             .safeAreaInset(edge: .bottom, spacing: 0) { bottomDock }
+            .overlay(alignment: .topTrailing) {
+                if explainer.isOpen {
+                    ExplainPanel(
+                        explainer: explainer,
+                        canStage: !model.isShowingSummary,
+                        onStage: { model.addToReviewList($0) },
+                        onReveal: { FileActions.revealInFinder(path: $0) },
+                        onClose: closeExplanation
+                    )
+                    .padding(.top, 52)
+                    .padding(.trailing, 12)
+                    .transition(.scale(scale: 0.94, anchor: .topTrailing).combined(with: .opacity))
+                }
+            }
+            .animation(.smooth(duration: 0.28), value: explainer.isOpen)
+            .animation(.smooth(duration: 0.28), value: explainer.phase)
+            .onChange(of: model.explainRequest) { _, request in
+                guard let request, let tree = model.tree else { return }
+                explainer.explain(ItemFacts.gather(request.ref, tree: tree, model: model))
+            }
+            // A new scan replaces the tree the answer was about.
+            .onChange(of: model.tree?.arenaID) { closeExplanation() }
             .inspector(isPresented: inspectorBinding) {
                 SidebarListView(model: model)
                     .inspectorColumnWidth(min: 270, ideal: 340, max: 480)
@@ -499,7 +527,8 @@ public struct MainWorkspaceView: View {
                             onSelect: { model.selectedRef = $0 },
                             onDrillDown: { model.drillDown(to: $0) },
                             onStepUp: { model.stepUp() },
-                            onStage: { model.addToReviewList($0) }
+                            onStage: { model.addToReviewList($0) },
+                            onExplain: { model.explain($0) }
                         )
                     case .sunburst:
                         SunburstCanvasView(

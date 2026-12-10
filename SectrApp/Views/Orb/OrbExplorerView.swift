@@ -106,6 +106,7 @@ struct OrbExplorerView: View {
     let onDrillDown: (NodeRef) -> Void
     let onStepUp: () -> Void
     let onStage: (NodeRef) -> Void
+    var onExplain: (NodeRef) -> Void = { _ in }
 
     var body: some View {
         let folder = OrbExplorerFolder.build(tree: tree, zoomRoot: zoomRoot, colorMode: colorMode, showLogicalSizes: showLogicalSizes)
@@ -118,6 +119,7 @@ struct OrbExplorerView: View {
                 },
                 stepUp: onStepUp,
                 stage: onStage,
+                explain: onExplain,
                 reveal: { FileActions.revealInFinder(path: tree.fullDiskPath(for: $0)) },
                 copyPath: { FileActions.copyToPasteboard(tree.displayPath(for: $0)) }
             )
@@ -140,6 +142,7 @@ struct OrbExplorerActions {
     let open: (OrbExplorerItem) -> Void
     let stepUp: () -> Void
     let stage: (NodeRef) -> Void
+    let explain: (NodeRef) -> Void
     let reveal: (NodeRef) -> Void
     let copyPath: (NodeRef) -> Void
 }
@@ -212,7 +215,7 @@ struct OrbHoverCard: View {
 
     private var hint: String? {
         guard item.key != .others else { return nil }
-        return item.isDirectory ? "Click to open · Right-click for more" : "Right-click for more"
+        return item.isDirectory ? "Click to open · Right-click: What Is This?" : "Right-click: What Is This?"
     }
 }
 
@@ -780,6 +783,10 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
         hideCard()
         guard let item = item(at: hit(convert(event.locationInWindow, from: nil))), let ref = item.ref, let actions else { return nil }
         let menu = NSMenu()
+        if !item.isVirtual {
+            menu.addItem(ClosureMenuItem("What Is This?") { actions.explain(ref) })
+            menu.addItem(.separator())
+        }
         if item.isDirectory { menu.addItem(ClosureMenuItem("Zoom In") { actions.open(item) }) }
         if !item.isVirtual {
             let stage = ClosureMenuItem("Add to Review List") { actions.stage(ref) }
