@@ -221,7 +221,7 @@ private enum Cake {
                 guard a1 > a0 else { continue }
                 let id = Float(wedges.count)
                 wedges.append(wedge)
-                let fill = layout.key.colorMode == .tonal ? tonal(wedge, depth: depth, sibling: sibling) : color(wedge.fillColor)
+                let fill = layout.key.colorMode == .folders ? tonal(wedge, depth: depth, sibling: sibling) : color(wedge.fillColor)
                 sibling += 1
                 colors.append(SIMD3(fill.x, fill.y, fill.z))
                 block(ri: ri, ro: ro, a0: a0, a1: a1, h: height(depth: depth, share: wedge.shareOfParent), c: fill, id: id)

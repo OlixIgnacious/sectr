@@ -333,6 +333,9 @@ final class ItemExplainer {
 
     /// The answer, and whether to keep it for the session (not when the model may be ready later).
     private func answer(_ facts: ItemFacts) async -> (ItemExplanation, Bool) {
+        guard AppModel.Settings.isOn(AppModel.Settings.Key.appleIntelligence) else {
+            return (.builtIn(facts, hint: nil), false)                 // turned off in Settings
+        }
         #if canImport(FoundationModels)
         if #available(macOS 26, *) {
             switch SystemLanguageModel.default.availability {

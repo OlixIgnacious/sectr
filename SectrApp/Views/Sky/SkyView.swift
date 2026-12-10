@@ -9,17 +9,23 @@ import SwiftUI
 /// falls, 12 while stars twinkle, and about once a second otherwise; it pauses while the window is
 /// hidden, and with Reduce Motion it is a still picture, redrawn every minute for the time of day.
 struct SkyView: NSViewRepresentable {
+    /// Snow from December to February (Settings ▸ Appearance).
+    var snow = true
+
     func makeCoordinator() -> SkyDriver { SkyDriver() }
 
     func makeNSView(context: Context) -> DotOrbMTKView {
         let view = DotOrbMTKView(frame: .zero, device: MTLCreateSystemDefaultDevice())
         view.colorPixelFormat = .bgra8Unorm_srgb
         view.layer?.isOpaque = true
+        context.coordinator.snowAllowed = snow
         context.coordinator.attach(to: view)
         return view
     }
 
-    func updateNSView(_ view: DotOrbMTKView, context: Context) {}
+    func updateNSView(_ view: DotOrbMTKView, context: Context) {
+        context.coordinator.setSnowAllowed(snow, view: view)
+    }
 
     static func dismantleNSView(_ view: DotOrbMTKView, coordinator: SkyDriver) {
         coordinator.stop()
@@ -105,6 +111,7 @@ private struct SkyUniforms {
 
 @MainActor
 final class SkyDriver: NSObject, MTKViewDelegate {
+    var snowAllowed = true
     private var pipeline: MTLRenderPipelineState?
     private var queue: MTLCommandQueue?
     private var isVisible = false
@@ -146,6 +153,13 @@ final class SkyDriver: NSObject, MTKViewDelegate {
         configure(view)
     }
 
+    func setSnowAllowed(_ allowed: Bool, view: MTKView) {
+        guard allowed != snowAllowed else { return }
+        snowAllowed = allowed
+        configure(view)
+        view.needsDisplay = true
+    }
+
     func stop() {
         minuteTimer?.invalidate()
         minuteTimer = nil
@@ -171,7 +185,7 @@ final class SkyDriver: NSObject, MTKViewDelegate {
     private func configure(_ view: MTKView) {
         let t = now
         let look = SkyLook.at(hour: t.hour, dayOfYear: t.dayOfYear, dark: isDark)
-        let snowing = SkyLook.isSnowSeason(month: t.month)
+        let snowing = snowAllowed && SkyLook.isSnowSeason(month: t.month)
         if reduceMotion {
             view.enableSetNeedsDisplay = true
             view.isPaused = true
@@ -210,7 +224,7 @@ final class SkyDriver: NSObject, MTKViewDelegate {
             time: Float(clock.truncatingRemainder(dividingBy: 3600)),
             top: SIMD4(look.top, 1), horizon: SIMD4(look.horizon, 1), glow: SIMD4(look.glow, look.glowStrength),
             stars: dark ? look.stars : 0,
-            snow: SkyLook.isSnowSeason(month: t.month) && !reduceMotion ? 1 : 0,
+            snow: snowAllowed && SkyLook.isSnowSeason(month: t.month) && !reduceMotion ? 1 : 0,
             glowX: SkyLook.glowX(hour: t.hour),
             dark: dark ? 1 : 0)
         encoder.setRenderPipelineState(pipeline)

@@ -4,7 +4,6 @@ import SwiftUI
 
 public struct MainWorkspaceView: View {
     @Bindable var model: AppModel
-    @State private var isSearchFocused: Bool = false
     /// App Store first run: explain what Sectr can see before the first Open panel.
     @AppStorage("hasSeenAccessExplainer") private var hasSeenAccessExplainer = false
     @State private var isShowingAccessExplainer = false
@@ -12,8 +11,10 @@ public struct MainWorkspaceView: View {
     @State private var diskCapacity: VolumeCapacity?
     /// When free space jumps (something was cleaned up), the orb calms down until this time.
     @State private var calmUntil: Date?
-    /// The item list beside the chart (an inspector column); remembered between launches.
-    @AppStorage("showsItemInspector") private var showsItemInspector = true
+    /// The item list, a glass panel over the chart; off unless you open it, remembered between launches.
+    @AppStorage("sectr.itemList.visible") private var showsItemList = false
+    @AppStorage(AppModel.Settings.Key.sky) private var showsSky = true
+    @AppStorage(AppModel.Settings.Key.snow) private var allowsSnow = true
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var explainer = ItemExplainer()
 
@@ -52,52 +53,8 @@ public struct MainWorkspaceView: View {
             }
         }
         .toolbar {
-            ToolbarItemGroup(placement: .navigation) {
-                if model.isAppStoreEdition {
-                    Button {
-                        model.activeTab = .explorer
-                        pickFolderAndScan()
-                    } label: {
-                        Label("Scan Folder or Volume", systemImage: "folder.badge.plus")
-                    }
-                    .help("Choose a folder or volume to scan")
-                    .disabled(model.isScanning)
-
-                    if !model.bookmarks.grantedLocations.isEmpty {
-                        Menu {
-                            ForEach(model.bookmarks.grantedLocations) { loc in
-                                Button {
-                                    model.activeTab = .explorer
-                                    model.startScan(target: .folder(loc.url))
-                                } label: {
-                                    Label(loc.displayName, systemImage: "externaldrive")
-                                }
-                            }
-                        } label: {
-                            Label("Saved Locations", systemImage: "bookmark")
-                        }
-                        .help("Rescan previously granted folders or volumes")
-                        .disabled(model.isScanning)
-                    }
-                } else {
-                    Button {
-                        model.activeTab = .explorer
-                        model.startScan(target: .macintoshHD)
-                    } label: {
-                        Label("Scan Macintosh HD", systemImage: "internaldrive")
-                    }
-                    .help("Scan Macintosh HD")
-                    .disabled(model.isScanning)
-
-                    Button {
-                        model.activeTab = .explorer
-                        pickFolderAndScan()
-                    } label: {
-                        Label("Scan Folder", systemImage: "folder")
-                    }
-                    .help("Scan Folder…")
-                    .disabled(model.isScanning)
-                }
+            ToolbarItem(placement: .navigation) {
+                scanControl
             }
 
             ToolbarItemGroup(placement: .primaryAction) {
@@ -114,15 +71,59 @@ public struct MainWorkspaceView: View {
 
                 if showsInspectorColumn {
                     Button {
-                        withAnimation(.smooth(duration: 0.3)) { showsItemInspector.toggle() }
+                        withAnimation(.smooth(duration: 0.3)) { showsItemList.toggle() }
                     } label: {
-                        Label(showsItemInspector ? "Hide Item List" : "Show Item List", systemImage: "sidebar.trailing")
+                        Label(showsItemList ? "Hide List" : "Show List", systemImage: "list.bullet")
                     }
-                    .help(showsItemInspector ? "Hide the item list" : "Show the item list")
+                    .help(showsItemList ? "Hide the list of items" : "Show the items as a list")
                 }
             }
         }
         .searchable(text: $model.searchQuery, placement: .toolbar, prompt: "Search files")
+    }
+
+    /// Click to rescan the last location; the menu chooses something else to scan.
+    private var scanControl: some View {
+        Menu {
+            if model.isAppStoreEdition {
+                ForEach(model.bookmarks.grantedLocations) { location in
+                    Button {
+                        model.activeTab = .explorer
+                        model.startScan(target: .folder(location.url))
+                    } label: {
+                        Label(location.displayName, systemImage: "externaldrive")
+                    }
+                }
+                if !model.bookmarks.grantedLocations.isEmpty { Divider() }
+                Button("Choose a Folder or Volume…") {
+                    model.activeTab = .explorer
+                    pickFolderAndScan()
+                }
+            } else {
+                Button {
+                    model.activeTab = .explorer
+                    model.startScan(target: .macintoshHD)
+                } label: {
+                    Label("Scan Macintosh HD", systemImage: "internaldrive")
+                }
+                Button {
+                    model.activeTab = .explorer
+                    pickFolderAndScan()
+                } label: {
+                    Label("Scan a Folder…", systemImage: "folder")
+                }
+            }
+        } label: {
+            Label(model.rescanTitle, systemImage: "arrow.clockwise")
+        } primaryAction: {
+            if model.lastScanTarget != nil || !model.isAppStoreEdition {
+                model.rescan()
+            } else {
+                pickFolderAndScan()
+            }
+        }
+        .help("\(model.rescanTitle) (⌘R). Hold for other locations.")
+        .disabled(model.isScanning)
     }
 
     private func closeExplanation() {
@@ -144,6 +145,20 @@ public struct MainWorkspaceView: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             diskOrbCard
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            HStack {
+                SettingsLink {
+                    Label("Settings", systemImage: "gearshape")
+                        .font(.callout)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("Chart style, colors, sizes and more (⌘,)")
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
         }
     }
 
@@ -175,20 +190,17 @@ public struct MainWorkspaceView: View {
         }
     }
 
-    /// Only the toolbar button changes the remembered choice: SwiftUI also writes `false` here when it
-    /// hides the column itself (during a scan, on a tab without a chart), which must not stick.
-    private var inspectorBinding: Binding<Bool> {
-        Binding(
-            get: { showsInspectorColumn && showsItemInspector },
-            set: { _ in }
-        )
-    }
+    private var showsItemPanel: Bool { showsInspectorColumn && showsItemList }
 
     private var detailColumn: some View {
         workspaceContent
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             // The day/night sky instead of a flat background.
-            .background { SkyView().ignoresSafeArea() }
+            .background {
+                if showsSky {
+                    SkyView(snow: allowsSnow).ignoresSafeArea()
+                }
+            }
             // Notices, status and the Review List float on glass over the bottom of the content.
             .safeAreaInset(edge: .bottom, spacing: 0) { bottomDock }
             .overlay(alignment: .topTrailing) {
@@ -201,7 +213,7 @@ public struct MainWorkspaceView: View {
                         onClose: closeExplanation
                     )
                     .padding(.top, 52)
-                    .padding(.trailing, 12)
+                    .padding(.trailing, showsItemPanel ? 12 + 340 + 10 : 12)
                     .transition(.scale(scale: 0.94, anchor: .topTrailing).combined(with: .opacity))
                 }
             }
@@ -213,10 +225,20 @@ public struct MainWorkspaceView: View {
             }
             // A new scan replaces the tree the answer was about.
             .onChange(of: model.tree?.arenaID) { closeExplanation() }
-            .inspector(isPresented: inspectorBinding) {
-                SidebarListView(model: model)
-                    .inspectorColumnWidth(min: 270, ideal: 340, max: 480)
+            .overlay(alignment: .topTrailing) {
+                if showsItemPanel {
+                    SidebarListView(model: model)
+                        .scrollContentBackground(.hidden)
+                        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        .frame(width: 340)
+                        .sectrGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        .padding(.top, 52)
+                        .padding(.trailing, 12)
+                        .padding(.bottom, 64)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                }
             }
+            .animation(.smooth(duration: 0.3), value: showsItemPanel)
     }
 
     @ViewBuilder
@@ -378,36 +400,22 @@ public struct MainWorkspaceView: View {
 
     // MARK: - Chart controls (glass)
 
+    /// Only where you are; chart style, colours and size measure live in Settings.
     private var chartControls: some View {
         HStack(alignment: .top, spacing: 10) {
             breadcrumbPill
             Spacer(minLength: 10)
-            HStack(spacing: 8) {
-                Picker("View", selection: $model.chartMode) {
-                    ForEach(ChartViewMode.allCases, id: \.self) { mode in
-                        Text(mode.rawValue).tag(mode)
-                    }
+            if model.showLogicalSizes {
+                SettingsLink {
+                    Label("Showing file sizes", systemImage: "doc.text.magnifyingglass")
+                        .font(.caption)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-
-                Picker("Color", selection: $model.colorMode) {
-                    ForEach(ChartColorMode.allCases, id: \.self) { mode in
-                        Text(mode.rawValue).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-
-                Toggle("Logical", isOn: $model.showLogicalSizes)
-                    .toggleStyle(.button)
-                    .help("Toggle physical allocated blocks vs logical apparent file sizes")
+                .buttonStyle(.plain)
+                .sectrGlass(interactive: true)
+                .help("Sizes are what files say they are, not the space they use. Change it in Settings ▸ Sizes.")
             }
-            .controlSize(.small)
-            .padding(5)
-            .sectrGlass()
         }
     }
 

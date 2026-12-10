@@ -22,10 +22,20 @@ public enum WorkspaceTab: String, CaseIterable, Sendable {
 }
 
 public enum ChartColorMode: String, CaseIterable, Sendable {
-    case tonal = "Tonal"
-    case spectrum = "Spectrum"
-    case age = "Age"
-    case status = "Status"
+    /// Each top-level folder its own colour; everything inside it shares that colour.
+    case folders = "By Folder"
+    /// Fresh items bright, old ones faded.
+    case age = "By Age"
+    /// Cloud-only, compressed, protected and other states.
+    case status = "By Status"
+
+    var explanation: String {
+        switch self {
+        case .folders: "Each top-level folder gets its own color, shared by everything inside it."
+        case .age: "Recently changed items are bright; things untouched for a long time fade."
+        case .status: "Shows cloud-only, compressed, protected and developer-cache items."
+        }
+    }
 }
 
 public enum ChartViewMode: String, CaseIterable, Sendable {
@@ -73,9 +83,41 @@ public final class AppModel {
     public var selectedRef: NodeRef?
 
     public var activeTab: WorkspaceTab = .explorer
-    public var colorMode: ChartColorMode = .tonal
-    public var chartMode: ChartViewMode = .orbs
-    public var showLogicalSizes: Bool = false
+    // Chart settings (Settings ▸ Appearance and Sizes), remembered between launches.
+    public var colorMode: ChartColorMode = Settings.colorMode {
+        didSet { UserDefaults.standard.set(colorMode.rawValue, forKey: Settings.Key.colorMode) }
+    }
+    public var chartMode: ChartViewMode = Settings.chartMode {
+        didSet { UserDefaults.standard.set(chartMode.rawValue, forKey: Settings.Key.chartMode) }
+    }
+    /// File sizes (logical) instead of space used on disk (allocated).
+    public var showLogicalSizes: Bool = UserDefaults.standard.bool(forKey: Settings.Key.logicalSizes) {
+        didSet { UserDefaults.standard.set(showLogicalSizes, forKey: Settings.Key.logicalSizes) }
+    }
+
+    /// UserDefaults keys and stored values for the settings window.
+    public enum Settings {
+        public enum Key {
+            public static let colorMode = "sectr.chart.colorMode"
+            public static let chartMode = "sectr.chart.style"
+            public static let logicalSizes = "sectr.sizes.logical"
+            public static let rescanAtLaunch = "sectr.rescanAtLaunch"
+            public static let sky = "sectr.appearance.sky"
+            public static let snow = "sectr.appearance.snow"
+            public static let appleIntelligence = "sectr.intelligence.enabled"
+        }
+
+        static var colorMode: ChartColorMode {
+            UserDefaults.standard.string(forKey: Key.colorMode).flatMap(ChartColorMode.init(rawValue:)) ?? .folders
+        }
+        static var chartMode: ChartViewMode {
+            UserDefaults.standard.string(forKey: Key.chartMode).flatMap(ChartViewMode.init(rawValue:)) ?? .orbs
+        }
+        /// On unless turned off in Settings.
+        static func isOn(_ key: String) -> Bool {
+            UserDefaults.standard.object(forKey: key) as? Bool ?? true
+        }
+    }
 
     public var storedScans: [StoredScanRecord] = []
     public var diffReport: SnapshotDiffReport?
@@ -448,6 +490,10 @@ public final class AppModel {
     /// In the App Store edition only a location the user still grants is rescanned, so it never prompts.
     private func rescanAtLaunch() {
         guard !isScanning, let target = lastScanTarget else { return }
+        guard Settings.isOn(Settings.Key.rescanAtLaunch) else {
+            SectrLog.scan.info("No rescan at launch: turned off in Settings")
+            return
+        }
         // For development: launch on the stored summary without scanning (`open … --args --no-launch-scan`).
         if CommandLine.arguments.contains("--no-launch-scan") { return }
         #if APP_STORE

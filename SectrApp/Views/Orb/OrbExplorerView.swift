@@ -56,7 +56,7 @@ struct OrbExplorerFolder: Equatable {
             case .age, .status:      // these modes carry meaning: use the charts' own colours
                 color = linearRGB(ChartPalette.color(depth: 0, siblingIndex: index, angleFraction: 0, mode: colorMode,
                                                      flags: node?.flags ?? [], modTime: node?.modTime ?? 0, isOther: false))
-            case .tonal, .spectrum:
+            case .folders:
                 color = linearRGB(palette[index % palette.count])
             }
             return OrbExplorerItem(key: .node(kid.ref), ref: kid.ref, name: tree.name(of: kid.ref), size: kid.size, share: share,

@@ -506,7 +506,7 @@ public enum ChartPalette {
         }
 
         switch mode {
-        case .spectrum:
+        case .folders:
             let clamped = angleFraction.truncatingRemainder(dividingBy: 1.0)
             let normalized = clamped < 0 ? clamped + 1.0 : clamped
             let scaled = normalized * Double(spectrumHues.count)
@@ -532,13 +532,6 @@ public enum ChartPalette {
             let sat = min(0.86, max(0.40, baseSat - Double(depth) * 0.035 + (siblingIndex % 3 == 0 ? 0.04 : 0.0)))
             let bri = min(0.96, max(0.46, baseBri - ringFactor + siblingDelta))
             return Color(hue: hue, saturation: sat, brightness: bri)
-
-        case .tonal:
-            let baseWhite = 0.72 - Double(depth) * 0.08
-            let step = (siblingIndex % 2 == 0) ? 0.05 : -0.05
-            let alt = Double((siblingIndex % 5)) * 0.025
-            let lum = min(0.88, max(0.24, baseWhite + step - alt))
-            return Color(hue: 0.60, saturation: 0.08, brightness: lum)
 
         case .age:
             let now = UInt32(max(0, Date().timeIntervalSince1970))
