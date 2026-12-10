@@ -18,7 +18,8 @@ The test copy is ad-hoc signed, so it has **no Full Disk Access**. If it runs it
 - Screens go to `build/screens/NAME.png` (full size) and `NAME-small.png` (1000 px). Read the small one first, then crop the full one with `sips -c H W --cropOffset Y X` for detail.
 - `run.sh` prints `PID`, `WINDOW` and `ORIGIN=x,y`. The window may be on a second display; always add the origin to window-relative points.
 - The owner's display is 1×: judge dot density and spacing at 1:1 crops, not downscaled images.
-- Dev-only app arguments: `--no-launch-scan`, `-SectrSkyHour <0–24>`.
+- Dev-only app arguments: `--no-launch-scan`, `-SectrSkyHour <0–24>`, and `--demo`, which shows the invented demo Mac and never touches this one; add `-SectrDemoExplain /Users/alex/…` to open What Is This? on launch. Use `--demo` for any screenshot that will be shared: captures of a normal launch show the owner's real files.
+- README screenshots: `scripts/capture-screenshots.sh` (demo Mac, 1280 × 800, every view, the menu bar window).
 
 ## Drive the UI
 

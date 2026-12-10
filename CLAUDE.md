@@ -49,7 +49,8 @@ Native macOS disk analyzer. SwiftUI + AppKit + Metal app (`SectrApp/`) on top of
 ## Safety rules (App Store relevant)
 
 - Nothing is deleted without the Review List and the Move to Trash confirmation; `DeletionGuard` is checked when staging and again before trashing.
-- The test build is ad-hoc signed and has **no Full Disk Access**. Launching it normally runs the launch rescan and **saves a limited scan into the owner's history** (`~/Library/Application Support/Sectr/snapshots.sqlite`). Launch test copies with `--no-launch-scan`. Dev-only arguments: `--no-launch-scan`, `-SectrSkyHour <0–24>`.
+- `--demo` replaces this Mac with an invented one (`DemoDisk` in SectrCore, user "alex"): a temporary scan history seeded with four weeks, an invented disk capacity, `/Users/alex` treated as home, and no scanning, Trash, Ollama or CLI cleanup. Use it for anything published (README, App Store): `scripts/capture-screenshots.sh` retakes `assets/screenshots/` from it. Never publish captures of the owner's real scan.
+- The test build is ad-hoc signed and has **no Full Disk Access**. Launching it normally runs the launch rescan and **saves a limited scan into the owner's history** (`~/Library/Application Support/Sectr/snapshots.sqlite`). Launch test copies with `--no-launch-scan`. Dev-only arguments: `--no-launch-scan`, `--demo`, `-SectrDemoExplain <path>` (with `--demo`), `-SectrSkyHour <0–24>`.
 - Temporary test hooks (fake data, env-var triggers) must be marked `TEMP-…` and removed before committing; grep for `TEMP-` first.
 
 ## Git

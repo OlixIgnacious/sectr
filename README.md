@@ -13,7 +13,7 @@
 
 **[sectr.one](https://sectr.one)** &nbsp;·&nbsp; [Download](https://github.com/OlixIgnacious/sectr/releases/latest) &nbsp;·&nbsp; [What's New](https://sectr.one/changelog/) &nbsp;·&nbsp; [Support](https://sectr.one/support/) &nbsp;·&nbsp; [Privacy](https://sectr.one/privacy/)
 
-<img src="assets/screenshots/storage-sunburst.png" alt="Sectr showing disk usage as a sunburst chart" width="900" />
+<img src="assets/screenshots/storage-orbs.png" alt="Sectr showing a Mac's disk as orbs: the startup disk in the middle, its biggest folders around it" width="900" />
 
 </div>
 
@@ -43,18 +43,28 @@ Free for personal use. No accounts, no subscriptions, and nothing leaves your Ma
 <table>
   <tr>
     <td align="center" width="50%">
-      <strong>Treemap view</strong><br /><br />
-      <img src="assets/screenshots/storage-treemap.png" alt="Treemap view" />
+      <strong>3D sunburst</strong><br /><br />
+      <img src="assets/screenshots/storage-sunburst.png" alt="Sunburst view in 3D, colored by folder" />
     </td>
     <td align="center" width="50%">
-      <strong>Developer &amp; AI cleanup</strong><br /><br />
-      <img src="assets/screenshots/dev-bloat.png" alt="Developer and AI cleanup view" />
+      <strong>"What is this?"</strong><br /><br />
+      <img src="assets/screenshots/what-is-this.png" alt="An explanation of the Ollama models folder, with a Check before removing verdict" />
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
+      <strong>Developer &amp; AI cleanup</strong><br /><br />
+      <img src="assets/screenshots/dev-bloat.png" alt="Developer and AI cleanup overview with a tile per category" />
+    </td>
+    <td align="center" width="50%">
       <strong>Growth over time</strong><br /><br />
-      <img src="assets/screenshots/growth-diff.png" alt="Growth comparison view" />
+      <img src="assets/screenshots/growth-diff.png" alt="Growth Diff with the net change, a size history chart and the folders that grew or shrank the most" />
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <strong>Treemap</strong><br /><br />
+      <img src="assets/screenshots/storage-treemap.png" alt="Treemap view" />
     </td>
     <td align="center" width="50%">
       <strong>Menu bar</strong><br /><br />
@@ -62,6 +72,8 @@ Free for personal use. No accounts, no subscriptions, and nothing leaves your Ma
     </td>
   </tr>
 </table>
+
+<sub>Screenshots show Sectr's demo Mac, with invented files and folders.</sub>
 
 ---
 
@@ -165,7 +177,15 @@ xcodebuild -project Sectr.xcodeproj -scheme Sectr -configuration Release -destin
 
 There are two schemes: **Sectr** (the direct download) and **Sectr App Store** (sandboxed, scans only the folders you choose). The charts and the sky are drawn with Metal; their shaders are compiled when the app runs, so no extra Metal tools are needed.
 
-For development, `--no-launch-scan` opens Sectr on its saved results without rescanning. This is useful for test builds, which don't have Full Disk Access.
+For development, `--no-launch-scan` opens Sectr on its saved results without rescanning. This is useful for test builds, which don't have Full Disk Access. `--demo` opens an invented Mac instead of yours, with its own scan history, and scans, moves and deletes nothing.
+
+### Retake the screenshots
+
+```bash
+scripts/capture-screenshots.sh
+```
+
+This builds Sectr, opens the demo Mac at 1280 × 800, steps through each view and saves the images to `assets/screenshots/`. The app running the script needs Accessibility and Screen Recording permission.
 
 ### Make a release
 
