@@ -9,6 +9,8 @@ public struct SnapshotDiffView: View {
     @State private var currentID: Int64?
     @State private var filterMode: DiffFilter = .all
     @State private var showAll = false
+    /// The full list of changes, one click from the charts.
+    @State private var showsList = false
 
     enum DiffFilter: String, CaseIterable {
         case all = "All"
@@ -34,13 +36,19 @@ public struct SnapshotDiffView: View {
             } else {
                 ScrollView {
                     VStack(spacing: 16) {
-                        heroCard
-                        if let warning = model.diffReport?.fdaMismatchWarning {
-                            notice(warning)
+                        if showsList {
+                            listHeader
+                            filterStrip
+                            changesCard
+                        } else {
+                            heroCard
+                            if let warning = model.diffReport?.fdaMismatchWarning {
+                                notice(warning)
+                            }
+                            topChanges
                         }
-                        filterStrip
-                        changesCard
                     }
+                    .animation(.smooth(duration: 0.3), value: showsList)
                     .frame(maxWidth: 920)
                     .padding(.horizontal, 20)
                     .padding(.vertical, 18)
@@ -199,6 +207,120 @@ public struct SnapshotDiffView: View {
             Text("Tracks the top 4 folder levels and any folder of 50 MB or more")
                 .font(.caption)
                 .foregroundStyle(.tertiary)
+        }
+    }
+
+    // MARK: - Overview charts
+
+    /// The folders that explain the change: biggest first, skipping a folder when one inside it
+    /// accounts for most of its change (so Users › you › Documents shows once, as Documents).
+    private func leaders(growth: Bool, limit: Int = 6) -> [SnapshotDiffEntry] {
+        let all = (model.diffReport?.entries ?? []).filter { $0.isGrowth == growth && $0.sortMagnitude > 0 }
+        var picked: [SnapshotDiffEntry] = []
+        for entry in all.sorted(by: { $0.sortMagnitude > $1.sortMagnitude }) {
+            let prefix = entry.relativePath.hasSuffix("/") ? entry.relativePath : entry.relativePath + "/"
+            let explainedByChild = all.contains {
+                $0.relativePath.hasPrefix(prefix) && Double($0.sortMagnitude) >= Double(entry.sortMagnitude) * 0.7
+            }
+            if !explainedByChild { picked.append(entry) }
+            if picked.count == limit { break }
+        }
+        return picked
+    }
+
+    @ViewBuilder
+    private var topChanges: some View {
+        let grew = leaders(growth: true), shrank = leaders(growth: false)
+        let count = model.diffReport?.entries.count ?? 0
+        if model.diffReport == nil {
+            ProgressView().padding(30)
+        } else if count == 0 {
+            ContentUnavailableView("Nothing Changed", systemImage: "checkmark.circle",
+                                   description: Text("No tracked folder changed between these two scans."))
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: 14) {
+                    barCard("Grew the most", entries: grew, color: .orange)
+                    barCard("Shrank the most", entries: shrank, color: .green)
+                }
+                VStack(spacing: 14) {
+                    barCard("Grew the most", entries: grew, color: .orange)
+                    barCard("Shrank the most", entries: shrank, color: .green)
+                }
+            }
+            Button {
+                showAll = false
+                showsList = true
+            } label: {
+                Label("See all \(count) changes", systemImage: "list.bullet")
+                    .padding(.horizontal, 6)
+            }
+            .sectrGlassButton()
+            .controlSize(.large)
+        }
+    }
+
+    private func barCard(_ title: String, entries: [SnapshotDiffEntry], color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title)
+                .font(.headline)
+            if entries.isEmpty {
+                Text("Nothing")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 120)
+            } else {
+                let largest = Double(max(1, entries.map(\.sortMagnitude).max() ?? 1))
+                VStack(alignment: .leading, spacing: 11) {
+                    ForEach(entries) { entry in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text((entry.relativePath as NSString).lastPathComponent)
+                                    .font(.callout.weight(.medium))
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Spacer(minLength: 8)
+                                Text(deltaText(entry))
+                                    .font(.callout.monospacedDigit())
+                                    .foregroundStyle(color)
+                            }
+                            GeometryReader { geo in
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(Color.primary.opacity(0.07))
+                                    Capsule().fill(color.gradient)
+                                        .frame(width: max(5, geo.size.width * Double(entry.sortMagnitude) / largest))
+                                }
+                            }
+                            .frame(height: 7)
+                        }
+                        .help(entry.relativePath)
+                        .contextMenu {
+                            Button("Reveal in Finder") { FileActions.revealInFinder(path: entry.relativePath) }
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+            }
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .sectrGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+
+    private var listHeader: some View {
+        HStack {
+            Button {
+                showsList = false
+            } label: {
+                Label("Overview", systemImage: "chevron.left")
+                    .font(.callout.weight(.medium))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+            }
+            .buttonStyle(.plain)
+            .sectrGlass(interactive: true)
+            .keyboardShortcut(.cancelAction)
+            Spacer()
         }
     }
 

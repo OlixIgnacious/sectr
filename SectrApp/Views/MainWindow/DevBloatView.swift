@@ -4,17 +4,16 @@ import SwiftUI
 public struct DevBloatView: View {
     @Bindable var model: AppModel
     @State private var selectedFilter: BloatFilter = .all
+    /// The category opened from the overview; nil shows the overview.
+    @State private var openCategory: BloatCategory?
     @State private var showExcluded: Bool = false
     @State private var pendingCLIItem: (title: String, executable: String, args: [String], displayCmd: String, note: String)?
     @State private var pendingOllamaDelete: OllamaModelEntry?
 
     enum BloatFilter: String, CaseIterable, Identifiable {
         case all = "All"
-        case safeOnly = "Safe Only"
-        case stale30 = "Stale (> 30d)"
-        case ai = "AI & LLMs"
-        case mobile = "Mobile"
-        case dependencies = "Dependencies"
+        case safeOnly = "Safe to remove"
+        case stale30 = "Unused 30+ days"
 
         var id: String { rawValue }
     }
@@ -43,26 +42,26 @@ public struct DevBloatView: View {
             } else {
                 ScrollView {
                     VStack(spacing: 16) {
-                        heroSummaryHeader
-                        filterStrip
                         if let res = model.cliCleanupResult {
                             cliResultBanner(res)
                         }
-                        let visible = filteredFindings
-                        if visible.isEmpty {
+                        if let category = openCategory {
+                            categoryDetail(category)
+                                .transition(.move(edge: .trailing).combined(with: .opacity))
+                        } else if model.devBloatFindings.isEmpty {
+                            heroSummaryHeader
                             ContentUnavailableView(
-                                "No Matching Items",
+                                "Nothing to Clean Up",
                                 systemImage: "sparkles",
-                                description: Text("Try another filter, or scan your home or project folders.")
+                                description: Text("No large developer or AI caches were found in this scan.")
                             )
-                            .padding(.top, 30)
                         } else {
-                            ForEach(BloatCategory.allCases) { category in
-                                let items = visible.filter { $0.category == category }
-                                if !items.isEmpty { categoryCard(category, items: items) }
-                            }
+                            heroSummaryHeader
+                            categoryGrid
+                                .transition(.move(edge: .leading).combined(with: .opacity))
                         }
                     }
+                    .animation(.smooth(duration: 0.3), value: openCategory)
                     .frame(maxWidth: 920)
                     .padding(.horizontal, 20)
                     .padding(.vertical, 18)
@@ -211,6 +210,108 @@ public struct DevBloatView: View {
         }
     }
 
+    // MARK: - Overview: one tile per category
+
+    private var categoryGrid: some View {
+        let nonExcluded = model.devBloatFindings.filter { !$0.excludedByDefault }
+        return LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 14)], spacing: 14) {
+            ForEach(BloatCategory.allCases) { category in
+                let items = nonExcluded.filter { $0.category == category }
+                if !items.isEmpty { categoryTile(category, items: items) }
+            }
+        }
+    }
+
+    private func categoryTile(_ category: BloatCategory, items: [DevBloatFinding]) -> some View {
+        let total = items.reduce(0 as UInt64) { $0 &+ $1.allocatedSize }
+        let share = Double(total) / Double(max(1, model.totalReclaimableBloatBytes))
+        let biggest = items.max { $0.allocatedSize < $1.allocatedSize }
+        let safe = items.filter { $0.safetyTier == .safeCache }.count
+        let color = categoryColor(category)
+
+        return Button {
+            selectedFilter = .all
+            openCategory = category
+        } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Image(systemName: categorySymbol(category))
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 38, height: 38)
+                        .background(color.gradient, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(category.rawValue)
+                        .font(.headline)
+                    Text(SizeFormatter.string(fromBytes: total))
+                        .font(.system(size: 26, weight: .bold, design: .rounded).monospacedDigit())
+                }
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.primary.opacity(0.08))
+                        Capsule().fill(color).frame(width: max(5, geo.size.width * min(1, share)))
+                    }
+                }
+                .frame(height: 6)
+                Text(tileSummary(count: items.count, safe: safe, biggest: biggest))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, minHeight: 170, alignment: .topLeading)
+            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .sectrGlass(interactive: true, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .accessibilityLabel("\(category.rawValue), \(SizeFormatter.string(fromBytes: total)), \(items.count) items")
+        .accessibilityHint("Shows the items")
+    }
+
+    private func tileSummary(count: Int, safe: Int, biggest: DevBloatFinding?) -> String {
+        var parts = ["\(count) item\(count == 1 ? "" : "s")"]
+        if safe > 0 { parts.append("\(safe) safe to remove") }
+        var text = parts.joined(separator: " · ")
+        if let biggest { text += "\nLargest: \(biggest.ruleName)" }
+        return text
+    }
+
+    // MARK: - Detail: one category's items
+
+    @ViewBuilder
+    private func categoryDetail(_ category: BloatCategory) -> some View {
+        let items = filteredFindings.filter { $0.category == category }
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Button {
+                    openCategory = nil
+                } label: {
+                    Label("All categories", systemImage: "chevron.left")
+                        .font(.callout.weight(.medium))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                }
+                .buttonStyle(.plain)
+                .sectrGlass(interactive: true)
+                .keyboardShortcut(.cancelAction)
+                Spacer()
+            }
+            filterStrip
+            if items.isEmpty {
+                ContentUnavailableView("No Matching Items", systemImage: "line.3.horizontal.decrease.circle",
+                                       description: Text("Try another filter."))
+            } else {
+                categoryCard(category, items: items)
+            }
+        }
+    }
+
     // MARK: - Category cards
 
     private func categoryCard(_ category: BloatCategory, items: [DevBloatFinding]) -> some View {
@@ -267,9 +368,6 @@ public struct DevBloatView: View {
             case .all: return true
             case .safeOnly: return f.safetyTier == .safeCache
             case .stale30: return f.isStale30Days
-            case .ai: return f.category == .localAI
-            case .mobile: return f.category == .mobile
-            case .dependencies: return f.category == .dependencies || f.category == .packageManagers
             }
         }
     }
