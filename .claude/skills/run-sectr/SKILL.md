@@ -20,6 +20,7 @@ The test copy is ad-hoc signed, so it has **no Full Disk Access**. If it runs it
 - The owner's display is 1×: judge dot density and spacing at 1:1 crops, not downscaled images.
 - Dev-only app arguments: `--no-launch-scan`, `-SectrSkyHour <0–24>`, and `--demo`, which shows the invented demo Mac and never touches this one; add `-SectrDemoExplain /Users/alex/…` to open What Is This? on launch. Use `--demo` for any screenshot that will be shared: captures of a normal launch show the owner's real files.
 - README screenshots: `scripts/capture-screenshots.sh` (demo Mac, 1280 × 800, every view, the menu bar window).
+- README hero GIF: `scripts/capture-hero-gif.sh`. Record with `screencapture -v -l<window id>` (only Sectr's window), never `-R`: on a multi-display Mac a region can pick up other apps' windows. Keep the whole window on one screen, or the part past the edge is missing from the recording.
 
 ## Drive the UI
 
@@ -40,6 +41,8 @@ Pointer events (global points = window origin + window-relative points):
 ```
 build/tools/sectr-pointer move  X Y    # hover: orb cards, sunburst lift, tooltips
 build/tools/sectr-pointer click X Y
+build/tools/sectr-pointer glide X Y    # eased 0.7 s move from where the pointer is, for recordings
+build/tools/sectr-pointer glideclick X Y
 ```
 
 - Make the app frontmost first (`set frontmost of (first process whose unix id is PID) to true`), and close the Settings window if open. A click on an inactive window only activates it, so click again.
