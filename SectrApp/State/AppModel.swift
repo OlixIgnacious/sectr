@@ -29,6 +29,7 @@ public enum ChartColorMode: String, CaseIterable, Sendable {
 }
 
 public enum ChartViewMode: String, CaseIterable, Sendable {
+    case orbs = "Orbs"
     case sunburst = "Sunburst"
     case treemap = "Treemap"
 }
@@ -73,7 +74,7 @@ public final class AppModel {
 
     public var activeTab: WorkspaceTab = .explorer
     public var colorMode: ChartColorMode = .tonal
-    public var chartMode: ChartViewMode = .sunburst
+    public var chartMode: ChartViewMode = .orbs
     public var showLogicalSizes: Bool = false
 
     public var storedScans: [StoredScanRecord] = []
