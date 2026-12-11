@@ -32,12 +32,12 @@ public struct CloudSourcesView: View {
                 GroupBox("Google Drive (OAuth 2.0 PKCE)") {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Requires `drive.metadata.readonly` (Google restricted scope; unverified OAuth apps are limited to 100 test users).")
-                            .font(.caption2)
+                            .font(.sectrCaption)
                             .foregroundStyle(.secondary)
 
                         if model.driveForDesktopDetected {
                             Label("Google Drive for Desktop detected in ~/Library/CloudStorage (cross-audit flags mirrored cache files).", systemImage: "info.circle")
-                                .font(.caption2)
+                                .font(.sectrCaption)
                                 .foregroundStyle(.orange)
                         }
 
@@ -45,7 +45,7 @@ public struct CloudSourcesView: View {
                             HStack {
                                 Label("Connected", systemImage: "checkmark.circle.fill")
                                     .foregroundStyle(.green)
-                                    .font(.caption)
+                                    .font(.sectrCaption)
                                 Spacer()
                                 Button("Scan Drive") {
                                     model.activeTab = .explorer
@@ -64,7 +64,7 @@ public struct CloudSourcesView: View {
                         } else {
                             TextField("Google OAuth Client ID", text: $googleClientID)
                                 .textFieldStyle(.roundedBorder)
-                                .font(.caption)
+                                .font(.sectrCaption)
                             Button("Sign In with Google") {
                                 model.signInGoogleDrive(clientID: googleClientID)
                             }
@@ -81,16 +81,16 @@ public struct CloudSourcesView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         if model.s3Configs.isEmpty {
                             Text("No buckets configured. Credentials are stored locally in macOS Keychain.")
-                                .font(.caption2)
+                                .font(.sectrCaption)
                                 .foregroundStyle(.secondary)
                         } else {
                             ForEach(model.s3Configs) { cfg in
                                 HStack {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text("\(cfg.providerLabel): \(cfg.bucket)")
-                                            .font(.caption.weight(.semibold))
+                                            .font(.sectrCaption.weight(.semibold))
                                         Text("\(cfg.endpoint) (\(cfg.region))")
-                                            .font(.caption2)
+                                            .font(.sectrCaption)
                                             .foregroundStyle(.secondary)
                                             .lineLimit(1)
                                     }
@@ -134,7 +134,7 @@ public struct CloudSourcesView: View {
                                 Text("Non-current object versions: \(hidden.nonCurrentVersionCount) (\(SizeFormatter.string(fromBytes: hidden.nonCurrentVersionBytes)))")
                             }
                         }
-                        .font(.caption)
+                        .font(.sectrCaption)
                         .foregroundStyle(.orange)
                         .padding(6)
                     }
@@ -151,7 +151,7 @@ public struct CloudSourcesView: View {
                     Text("Cross-Location Audit (≥ 50 MB)")
                         .font(.headline)
                     Text("Matches local files against cloud hashes (SHA-256 / MD5 / single-part ETag) without downloading dataless files.")
-                        .font(.caption)
+                        .font(.sectrCaption)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -176,11 +176,11 @@ public struct CloudSourcesView: View {
                                 HStack {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(item.name).font(.system(size: 13, weight: .medium))
-                                        Text(item.displayPath).font(.caption2).foregroundStyle(.secondary)
+                                        Text(item.displayPath).font(.sectrCaption).foregroundStyle(.secondary)
                                     }
                                     Spacer()
                                     Text(SizeFormatter.string(fromBytes: item.allocatedSize))
-                                        .font(.caption.monospacedDigit())
+                                        .font(.sectrCaption.monospacedDigit())
                                     Button("Evict Local Copy") {
                                         model.evictLocalCopy(item.ref)
                                     }
@@ -194,7 +194,7 @@ public struct CloudSourcesView: View {
                     Section("Local ↔ Cloud Matches (\(report.duplicates.count))") {
                         if report.duplicates.isEmpty {
                             Text("No files ≥ 50 MB matched between your local scan and \(model.lastCloudSourceName ?? "cloud").")
-                                .font(.caption)
+                                .font(.sectrCaption)
                                 .foregroundStyle(.secondary)
                         } else {
                             ForEach(report.duplicates) { dup in
@@ -203,28 +203,28 @@ public struct CloudSourcesView: View {
                                         HStack(spacing: 6) {
                                             Text(dup.fileName).font(.system(size: 13, weight: .medium))
                                             Text(dup.confidence.rawValue)
-                                                .font(.caption2)
+                                                .font(.sectrCaption)
                                                 .padding(.horizontal, 6)
                                                 .padding(.vertical, 1)
                                                 .background(Color.blue.opacity(0.15), in: Capsule())
                                             if dup.isMirroredDriveCache {
                                                 Text("Drive Mirror")
-                                                    .font(.caption2)
+                                                    .font(.sectrCaption)
                                                     .foregroundStyle(.orange)
                                             }
                                         }
                                         Text("Local: \(dup.localPath)")
-                                            .font(.caption2)
+                                            .font(.sectrCaption)
                                             .foregroundStyle(.secondary)
                                             .lineLimit(1)
                                         Text("\(dup.remoteSourceName): \(dup.remoteDisplayPath)")
-                                            .font(.caption2)
+                                            .font(.sectrCaption)
                                             .foregroundStyle(.secondary)
                                             .lineLimit(1)
                                     }
                                     Spacer()
                                     Text(SizeFormatter.string(fromBytes: dup.sizeBytes))
-                                        .font(.caption.monospacedDigit())
+                                        .font(.sectrCaption.monospacedDigit())
                                 }
                                 .contextMenu {
                                     Button("Reveal Local in Finder") {

@@ -17,43 +17,30 @@ public final class MenuBarMonitor {
     public var showFreeSpaceInMenuBar: Bool {
         didSet { UserDefaults.standard.set(showFreeSpaceInMenuBar, forKey: Keys.showFreeSpace) }
     }
-    public var backgroundDailyScanEnabled: Bool {
-        didSet {
-            UserDefaults.standard.set(backgroundDailyScanEnabled, forKey: Keys.bgEnabled)
-            configureBackgroundScheduler()
-        }
-    }
-    public var backgroundACOnly: Bool {
-        didSet { UserDefaults.standard.set(backgroundACOnly, forKey: Keys.bgACOnly) }
-    }
-
     private var pollTimer: Timer?
-    private var scheduler: NSBackgroundActivityScheduler?
     private weak var appModel: AppModel?
 
     private enum Keys {
         static let showFreeSpace = "sectr.menuBar.showFreeSpace"
-        static let bgEnabled = "sectr.background.dailyEnabled"
-        static let bgACOnly = "sectr.background.acOnly"
+        /// Settings of the daily background scan, which was removed: Sectr rescans only when it starts.
+        static let retired = ["sectr.background.dailyEnabled", "sectr.background.acOnly"]
     }
 
     public init() {
         self.launchAtLogin = (SMAppService.mainApp.status == .enabled)
         self.showFreeSpaceInMenuBar = UserDefaults.standard.object(forKey: Keys.showFreeSpace) as? Bool ?? true
-        self.backgroundDailyScanEnabled = UserDefaults.standard.object(forKey: Keys.bgEnabled) as? Bool ?? false
-        self.backgroundACOnly = UserDefaults.standard.object(forKey: Keys.bgACOnly) as? Bool ?? true
+        Keys.retired.forEach(UserDefaults.standard.removeObject(forKey:))
         refreshCapacityFast()
         startFastPolling()
     }
 
     public func attach(appModel: AppModel) {
         self.appModel = appModel
-        configureBackgroundScheduler()
     }
 
     /// Sub-millisecond `fstatfs` poll—never runs `volumeAvailableCapacityForImportantUsageKey` or disk scans.
     public func refreshCapacityFast() {
-        volumeCapacity = VolumeTelemetry.statfsCapacity(path: "/")
+        volumeCapacity = AppModel.isDemo ? DemoDisk.capacity : VolumeTelemetry.statfsCapacity(path: "/")
     }
 
     public var menuBarTitle: String {
@@ -70,6 +57,8 @@ public final class MenuBarMonitor {
                 self?.refreshCapacityFast()
             }
         }
+        // Let macOS coalesce wake-ups with other timers.
+        pollTimer?.tolerance = 5.0
     }
 
     private func updateLaunchAtLogin(enabled: Bool) {
@@ -82,32 +71,5 @@ public final class MenuBarMonitor {
         } catch {
             launchAtLogin = (SMAppService.mainApp.status == .enabled)
         }
-    }
-
-    private func configureBackgroundScheduler() {
-        scheduler?.invalidate()
-        scheduler = nil
-        guard backgroundDailyScanEnabled else { return }
-
-        let bg = NSBackgroundActivityScheduler(identifier: "com.olixstudios.Sectr.dailyBackgroundScan")
-        bg.repeats = true
-        bg.interval = 86_400
-        bg.tolerance = 3_600
-        bg.qualityOfService = .background
-        bg.schedule { [weak self] completion in
-            Task { @MainActor in
-                guard let self, let model = self.appModel else {
-                    completion(.finished)
-                    return
-                }
-                if self.backgroundACOnly && !PowerTelemetry.isOnACPower() {
-                    completion(.deferred)
-                    return
-                }
-                await model.runBackgroundIncrementalOrFullScan()
-                completion(.finished)
-            }
-        }
-        self.scheduler = bg
     }
 }

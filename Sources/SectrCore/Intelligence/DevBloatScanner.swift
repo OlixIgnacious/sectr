@@ -106,28 +106,28 @@ public struct CLICleanupResult: Sendable {
     public let advisoryMessage: String
 }
 
-/// Scans `ArenaOverlay` for reclaimable developer & local AI artifacts using outermost-only matching,
+/// Scans a `FileTree` for reclaimable developer & local AI artifacts using outermost-only matching,
 /// `.Trash`/`SF_DATALESS` exclusion, sibling project verification, safety tiers, and explicit tool path resolution.
 public enum DevBloatScanner {
-    public static func scan(overlay: ArenaOverlay, minimumBytes: UInt64 = 1_000_000) -> [DevBloatFinding] {
+    public static func scan(tree: FileTree, minimumBytes: UInt64 = 1_000_000) -> [DevBloatFinding] {
         var findings: [DevBloatFinding] = []
-        var stack: [NodeRef] = [overlay.baseSnapshot.rootRef]
+        var stack: [NodeRef] = [tree.rootRef]
         stack.reserveCapacity(1024)
 
         while let dirRef = stack.popLast() {
-            let parentDisplayPath = overlay.displayPath(for: dirRef)
-            let children = overlay.children(of: dirRef, sortedByEffectiveSize: false)
+            let parentDisplayPath = tree.displayPath(for: dirRef)
+            let children = tree.children(of: dirRef)
             guard !children.isEmpty else { continue }
 
             // Collect sibling names once for O(childCount) sibling checks (`package.json`, `Cargo.toml`, etc.).
             var siblingNames = Set<String>()
             siblingNames.reserveCapacity(children.count)
             for c in children {
-                siblingNames.insert(overlay.name(of: c))
+                siblingNames.insert(tree.name(of: c))
             }
 
             for childRef in children {
-                guard let node = overlay.node(at: childRef),
+                guard let node = tree.node(at: childRef),
                       node.isDirectory,
                       !node.isVirtual,
                       !node.isDataless,
@@ -136,12 +136,12 @@ public enum DevBloatScanner {
                     continue
                 }
 
-                let name = overlay.name(of: childRef)
+                let name = tree.name(of: childRef)
                 if name == ".Trash" { continue }
 
-                let size = overlay.effectiveAllocatedSize(of: childRef)
-                let displayPath = overlay.displayPath(for: childRef)
-                let diskPath = overlay.fullDiskPath(for: childRef)
+                let size = tree.allocatedSize(of: childRef)
+                let displayPath = tree.displayPath(for: childRef)
+                let diskPath = tree.fullDiskPath(for: childRef)
 
                 if displayPath.contains("/.Trash/") || displayPath.hasSuffix("/.Trash") {
                     continue
@@ -452,7 +452,9 @@ public enum DevBloatScanner {
             return DevBloatFinding(
                 ref: ref, name: name, displayPath: displayPath, diskPath: diskPath,
                 allocatedSize: size, modTime: modTime,
-                category: .localAI, safetyTier: .safeCache,
+                // Caution, not Safe Cache: deleting these means re-downloading gigabytes of model
+                // weights, so they must never be swept up by "Stage All Safe Caches".
+                category: .localAI, safetyTier: .caution,
                 ruleName: "ML Model Weights Cache (\(name))",
                 action: .trash
             )

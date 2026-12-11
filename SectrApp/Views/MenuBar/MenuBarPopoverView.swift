@@ -31,7 +31,7 @@ public struct MenuBarPopoverView: View {
                     if let cap = monitor.volumeCapacity, cap.totalBytes > 0 {
                         let pct = Int((Double(cap.usedBytes) / Double(cap.totalBytes)) * 100)
                         Text("\(pct)% of \(SizeFormatter.string(fromBytes: cap.totalBytes)) used")
-                            .font(.caption2)
+                            .font(.sectrCaption)
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -58,23 +58,23 @@ public struct MenuBarPopoverView: View {
                             .fontWeight(.semibold)
                             .foregroundStyle(.primary)
                     }
-                    .font(.caption.monospacedDigit())
+                    .font(.sectrCaption.monospacedDigit())
                     .foregroundStyle(.secondary)
                 }
                 .padding(10)
                 .background(Color(nsColor: .controlBackgroundColor).opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
             }
 
-            if let lastSnap = model.overlay?.baseSnapshot {
+            if let lastSnap = model.tree?.snapshot {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Last scan: \(lastSnap.metadata.rootDisplayPath)")
-                        .font(.caption.weight(.medium))
+                        .font(.sectrCaption.weight(.medium))
                     Text("\(lastSnap.nodeCount.formatted()) entries • \(lastSnap.metadata.timestamp.formatted(date: .abbreviated, time: .shortened))")
-                        .font(.caption2)
+                        .font(.sectrCaption)
                         .foregroundStyle(.secondary)
                     if let growth = model.latestGrowthHeadline {
-                        Text("Recent delta: \(growth)")
-                            .font(.caption2)
+                        Text("Since previous scan: \(growth)")
+                            .font(.sectrCaption)
                             .foregroundStyle(.orange)
                             .lineLimit(1)
                     }
@@ -141,7 +141,7 @@ public struct MenuBarPopoverView: View {
                         Spacer()
                         if model.totalReclaimableBloatBytes > 0 {
                             Text(SizeFormatter.string(fromBytes: model.totalReclaimableBloatBytes))
-                                .font(.caption2.monospacedDigit())
+                                .font(.sectrCaption.monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -156,28 +156,23 @@ public struct MenuBarPopoverView: View {
             VStack(alignment: .leading, spacing: 7) {
                 Toggle("Launch at Login", isOn: $monitor.launchAtLogin)
                 Toggle("Show Free Space in Menu Bar", isOn: $monitor.showFreeSpaceInMenuBar)
-                Toggle("Daily Background Scan", isOn: $monitor.backgroundDailyScanEnabled)
-                if monitor.backgroundDailyScanEnabled {
-                    Toggle("Only on AC Power", isOn: $monitor.backgroundACOnly)
-                        .padding(.leading, 16)
-                }
             }
-            .font(.caption)
+            .font(.sectrCaption)
             .toggleStyle(.switch)
             .controlSize(.mini)
 
             Divider()
 
             HStack {
-                Text("Sectr 1.0")
-                    .font(.caption2)
+                Text("Sectr \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""))")
+                    .font(.sectrCaption)
                     .foregroundStyle(.tertiary)
                 Spacer()
                 Button("Quit Sectr") {
                     NSApp.terminate(nil)
                 }
                 .buttonStyle(.plain)
-                .font(.caption)
+                .font(.sectrCaption)
                 .foregroundStyle(.secondary)
             }
         }

@@ -18,9 +18,11 @@ public struct NodeFlags: OptionSet, Sendable, Hashable, Codable {
     public static let isHidden         = NodeFlags(rawValue: 1 << 7)
     public static let isVirtual        = NodeFlags(rawValue: 1 << 8)
     public static let isDevBloat       = NodeFlags(rawValue: 1 << 9)
+    /// Another volume is mounted here; the scan keeps it as a 0-byte boundary and never descends.
+    public static let isMountPoint     = NodeFlags(rawValue: 1 << 10)
 }
 
-/// Memory-packed 48-byte node stored contiguously in `FileTreeArena` and `mmap`-able snapshots.
+/// Memory-packed 48-byte node stored contiguously in a `DiskSnapshot`.
 /// Fields are ordered largest-first so natural alignment adds zero padding.
 public struct FileNode: Sendable, Equatable {
     public var allocatedSize: UInt64

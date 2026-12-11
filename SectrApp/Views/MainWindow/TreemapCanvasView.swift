@@ -9,7 +9,7 @@ private final class TreemapHoverState {
 }
 
 public struct TreemapCanvasView: View {
-    public let overlay: ArenaOverlay
+    public let tree: FileTree
     public let zoomRoot: NodeRef
     public let colorMode: ChartColorMode
     public let showLogicalSizes: Bool
@@ -20,7 +20,7 @@ public struct TreemapCanvasView: View {
     @State private var hoverState = TreemapHoverState()
 
     public init(
-        overlay: ArenaOverlay,
+        tree: FileTree,
         zoomRoot: NodeRef,
         colorMode: ChartColorMode,
         showLogicalSizes: Bool,
@@ -28,7 +28,7 @@ public struct TreemapCanvasView: View {
         onDrillDown: @escaping (NodeRef) -> Void,
         onStage: @escaping (NodeRef) -> Void
     ) {
-        self.overlay = overlay
+        self.tree = tree
         self.zoomRoot = zoomRoot
         self.colorMode = colorMode
         self.showLogicalSizes = showLogicalSizes
@@ -40,7 +40,7 @@ public struct TreemapCanvasView: View {
     public var body: some View {
         GeometryReader { geo in
             let layout = TreemapLayout.build(
-                overlay: overlay,
+                tree: tree,
                 zoomRoot: zoomRoot,
                 canvasSize: geo.size,
                 colorMode: colorMode,
@@ -105,9 +105,13 @@ public struct TreemapCanvasView: View {
             .contextMenu {
                 if let hit = hoverState.hoveredRect, let ref = hit.ref {
                     if hit.isDirectory { Button("Zoom In") { onDrillDown(ref) } }
-                    Button("Add to Review List") { onStage(ref) }
-                    Button("Reveal in Finder") {
-                        FileActions.revealInFinder(path: overlay.fullDiskPath(for: ref))
+                    // Virtual slices (system space, summary remainders) aren't on disk.
+                    if tree.node(at: ref)?.isVirtual == false {
+                        Button("Add to Review List") { onStage(ref) }
+                            .disabled(tree.metadata.isSummary)
+                        Button("Reveal in Finder") {
+                            FileActions.revealInFinder(path: tree.fullDiskPath(for: ref))
+                        }
                     }
                 }
             }

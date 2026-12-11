@@ -14,7 +14,7 @@ struct SectrApp: App {
     var body: some Scene {
         Window("Sectr", id: "main") {
             MainWorkspaceView(model: model)
-                .frame(minWidth: 860, minHeight: 580)
+                .frame(minWidth: 940, minHeight: 600)
                 .onAppear {
                     menuBarMonitor.attach(appModel: model)
                     NSApp.setActivationPolicy(.regular)
@@ -29,7 +29,53 @@ struct SectrApp: App {
                     NSApp.setActivationPolicy(.accessory)
                 }
         }
-        .defaultSize(width: 1120, height: 740)
+        .defaultSize(width: 1320, height: 800)
+        .commands {
+            CommandGroup(after: .newItem) {
+                Button(model.rescanTitle) {
+                    model.rescan()
+                }
+                .keyboardShortcut("r", modifiers: [.command])
+                .disabled(model.isScanning)
+            }
+            CommandGroup(after: .pasteboard) {
+                Divider()
+                Button("Move Review List to Trash…") {
+                    model.requestMoveToTrash()
+                }
+                .keyboardShortcut(.delete, modifiers: [.command, .shift])
+                .disabled(model.reviewItems.isEmpty)
+
+                Button("Put Back Last Trashed Items") {
+                    model.undoLastTrash()
+                }
+                .keyboardShortcut("z", modifiers: [.command, .option])
+                .disabled(model.lastTrashedItems.isEmpty)
+            }
+            // The sections live in the sidebar; ⌘1… jump between them.
+            CommandGroup(before: .sidebar) {
+                ForEach(Array(WorkspaceTab.visibleTabs.enumerated()), id: \.element) { index, tab in
+                    Button(tab.rawValue) {
+                        model.activeTab = tab
+                    }
+                    .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: [.command])
+                }
+                Divider()
+                // Chart style also lives in Settings ▸ Appearance; these are the shortcuts.
+                ForEach(Array(ChartViewMode.allCases.enumerated()), id: \.element) { index, mode in
+                    Toggle(mode.rawValue, isOn: Binding(
+                        get: { model.chartMode == mode },
+                        set: { if $0 { model.chartMode = mode; model.activeTab = .explorer } }
+                    ))
+                    .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: [.command, .option])
+                }
+                Divider()
+            }
+        }
+
+        Settings {
+            SettingsView(model: model, monitor: menuBarMonitor)
+        }
 
         MenuBarExtra {
             MenuBarPopoverView(
@@ -118,12 +164,12 @@ private enum ScreenshotRunner {
             window.center()
             window.makeKeyAndOrderFront(nil)
 
-            if shouldRescan || model.overlay == nil {
+            if shouldRescan || model.tree == nil {
                 model.activeTab = .explorer
                 model.startScan(target: .macintoshHD)
                 // Wait up to 120s for scan completion
                 for _ in 0..<600 {
-                    if !model.isScanning && model.overlay != nil {
+                    if !model.isScanning && model.tree != nil {
                         break
                     }
                     try? await Task.sleep(for: .milliseconds(200))
@@ -139,7 +185,7 @@ private enum ScreenshotRunner {
             // 1. Storage - Sunburst
             model.activeTab = .explorer
             model.chartMode = .sunburst
-            model.colorMode = .tonal
+            model.colorMode = .folders
             try? await Task.sleep(for: .milliseconds(1400))
             saveWindowSnapshot(window, to: outURL.appendingPathComponent("storage-sunburst.png"))
 

@@ -20,8 +20,6 @@ struct SectrBenchCLI {
         var enableClones = true
         var target: ScanTarget?
         var searchQuery: String?
-        var saveDir: String?
-        var loadDir: String?
         var backgroundQoS = false
 
         var i = 0
@@ -46,18 +44,6 @@ struct SectrBenchCLI {
                     i += 2
                     continue
                 }
-            case "--save-snapshot":
-                if i + 1 < args.count {
-                    saveDir = args[i + 1]
-                    i += 2
-                    continue
-                }
-            case "--load-mmap":
-                if i + 1 < args.count {
-                    loadDir = args[i + 1]
-                    i += 2
-                    continue
-                }
             default:
                 if !arg.hasPrefix("-") && target == nil {
                     target = .folder(URL(fileURLWithPath: arg))
@@ -68,40 +54,22 @@ struct SectrBenchCLI {
 
         let snapshot: DiskSnapshot
         do {
-            if let loadDir {
-                let t0 = CFAbsoluteTimeGetCurrent()
-                snapshot = try SnapshotPersistence.loadMapped(from: URL(fileURLWithPath: loadDir))
-                let dt = CFAbsoluteTimeGetCurrent() - t0
-                print(String(format: "Loaded mmap snapshot in %.3f ms", dt * 1000.0))
-            } else {
-                let resolvedTarget = target ?? .folder(URL(fileURLWithPath: FileManager.default.currentDirectoryPath))
-                let scanner = LocalAPFSScanner()
-                let options = ScanOptions(
-                    workerCount: workers,
-                    skipTCCProtectedWhenNoFDA: true,
-                    enableCloneAccounting: enableClones,
-                    includeTelemetryVirtualSlices: true,
-                    qos: backgroundQoS ? .backgroundThrottled : .userInitiated
-                )
-                snapshot = try await scanner.scan(target: resolvedTarget, options: options)
-            }
+            let resolvedTarget = target ?? .folder(URL(fileURLWithPath: FileManager.default.currentDirectoryPath))
+            let scanner = LocalAPFSScanner()
+            let options = ScanOptions(
+                workerCount: workers,
+                skipTCCProtectedWhenNoFDA: true,
+                enableCloneAccounting: enableClones,
+                includeTelemetryVirtualSlices: true,
+                qos: backgroundQoS ? .backgroundThrottled : .userInitiated
+            )
+            snapshot = try await scanner.scan(target: resolvedTarget, options: options)
         } catch {
             fputs("Error: \(error.localizedDescription)\n", stderr)
             Foundation.exit(1)
         }
 
         printReport(snapshot: snapshot, workers: workers)
-
-        if let saveDir {
-            let t0 = CFAbsoluteTimeGetCurrent()
-            do {
-                try SnapshotPersistence.save(snapshot, to: URL(fileURLWithPath: saveDir))
-                let dt = CFAbsoluteTimeGetCurrent() - t0
-                print(String(format: "Saved binary snapshot to %@ in %.1f ms", saveDir, dt * 1000.0))
-            } catch {
-                fputs("Failed to save snapshot: \(error)\n", stderr)
-            }
-        }
 
         if let query = searchQuery {
             let t0 = CFAbsoluteTimeGetCurrent()
@@ -215,8 +183,6 @@ struct SectrBenchCLI {
           --no-clones           Disable ATTR_CMNEXT_CLONEID / PRIVATESIZE attributes
           --background          Run with background throttled QoS
           --search <query>      Benchmark arena search after scan
-          --save-snapshot <dir> Persist binary snapshot for mmap testing
-          --load-mmap <dir>     Load persisted snapshot via mmap instead of scanning
           --probe-clones        Run empirical APFS clone attribute probe in temp dir
         """)
     }

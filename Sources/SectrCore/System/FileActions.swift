@@ -1,8 +1,28 @@
 import AppKit
 import Foundation
 
+/// One item moved to the Trash: where it was and where it is now. Used for Undo / Put Back.
+public struct TrashedItem: Sendable, Equatable {
+    public let originalPath: String
+    public let trashedURL: URL
+
+    public init(originalPath: String, trashedURL: URL) {
+        self.originalPath = originalPath
+        self.trashedURL = trashedURL
+    }
+}
+
+public struct PutBackResult: Sendable {
+    /// Original paths that were restored.
+    public var restored: [String] { restoredItems.map(\.originalPath) }
+    /// The restored items, with the Trash location each came from.
+    public let restoredItems: [TrashedItem]
+    public let failed: [TrashedItem]
+}
+
 public struct TrashActionResult: Sendable {
     public let trashedURLs: [URL]
+    public let trashedItems: [TrashedItem]
     public let failedPaths: [(path: String, error: String)]
     public let statfsDeltaBytes: Int64?
     public let localSnapshotCount: Int
@@ -10,12 +30,14 @@ public struct TrashActionResult: Sendable {
 
     public init(
         trashedURLs: [URL],
+        trashedItems: [TrashedItem] = [],
         failedPaths: [(path: String, error: String)],
         statfsDeltaBytes: Int64?,
         localSnapshotCount: Int,
         advisoryMessage: String
     ) {
         self.trashedURLs = trashedURLs
+        self.trashedItems = trashedItems
         self.failedPaths = failedPaths
         self.statfsDeltaBytes = statfsDeltaBytes
         self.localSnapshotCount = localSnapshotCount
@@ -32,6 +54,7 @@ public enum FileActions {
         let snapshots = VolumeTelemetry.localSnapshotNames(mountPoint: "/")
 
         var trashed: [URL] = []
+        var trashedItems: [TrashedItem] = []
         var failed: [(String, String)] = []
 
         for rawPath in paths {
@@ -53,11 +76,19 @@ public enum FileActions {
                     return (resulting as URL?) ?? url
                 }.value
                 trashed.append(destURL)
+                trashedItems.append(TrashedItem(originalPath: candidatePath, trashedURL: destURL))
             } catch {
-                // Fallback to MainActor NSWorkspace.shared.recycle (can invoke Finder/auth UI for /Applications).
+                // The App Store build never escalates: NSWorkspace.recycle can ask for an admin
+                // password (App Review Guideline 2.4.5(v)). Report the failure instead.
+                if DistributionProfile.isAppStore {
+                    failed.append((rawPath, error.localizedDescription))
+                    continue
+                }
+                // Direct build: fall back to NSWorkspace.recycle (may show Finder's authorization UI).
                 do {
                     let recycledURL = try await recycleOnMainActor(url: url)
                     trashed.append(recycledURL)
+                    trashedItems.append(TrashedItem(originalPath: candidatePath, trashedURL: recycledURL))
                 } catch let fallbackError {
                     failed.append((rawPath, fallbackError.localizedDescription))
                 }
@@ -87,11 +118,38 @@ public enum FileActions {
 
         return TrashActionResult(
             trashedURLs: trashed,
+            trashedItems: trashedItems,
             failedPaths: failed,
             statfsDeltaBytes: delta,
             localSnapshotCount: snapshots.count,
             advisoryMessage: notes.joined(separator: " ")
         )
+    }
+
+    /// Moves trashed items back to their original locations. Never overwrites: if something
+    /// now exists at the original path, that item is reported as failed.
+    public static func putBack(_ items: [TrashedItem]) async -> PutBackResult {
+        await Task.detached(priority: .userInitiated) {
+            var restored: [TrashedItem] = []
+            var failed: [TrashedItem] = []
+            let fm = FileManager.default
+            for item in items {
+                let dest = URL(fileURLWithPath: item.originalPath)
+                guard fm.fileExists(atPath: item.trashedURL.path),
+                      !fm.fileExists(atPath: dest.path) else {
+                    failed.append(item)
+                    continue
+                }
+                do {
+                    try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try fm.moveItem(at: item.trashedURL, to: dest)
+                    restored.append(item)
+                } catch {
+                    failed.append(item)
+                }
+            }
+            return PutBackResult(restoredItems: restored, failed: failed)
+        }.value
     }
 
     @MainActor
