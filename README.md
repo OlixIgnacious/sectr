@@ -13,7 +13,7 @@
 
 **[sectr.one](https://sectr.one)** &nbsp;·&nbsp; [Download](https://github.com/OlixIgnacious/sectr/releases/latest) &nbsp;·&nbsp; [What's New](https://sectr.one/changelog/) &nbsp;·&nbsp; [Support](https://sectr.one/support/) &nbsp;·&nbsp; [Privacy](https://sectr.one/privacy/)
 
-<img src="assets/screenshots/storage-orbs.png" alt="Sectr showing a Mac's disk as orbs: the startup disk in the middle, its biggest folders around it" width="900" />
+<img src="assets/screenshots/hero.gif" alt="Sectr showing a Mac's disk as drifting orbs: hovering Users shows its size, clicking opens it and clicking the centre comes back out, then the view switches to the 3D sunburst" width="800" />
 
 </div>
 
@@ -186,6 +186,8 @@ scripts/capture-screenshots.sh
 ```
 
 This builds Sectr, opens the demo Mac at 1280 × 800, steps through each view and saves the images to `assets/screenshots/`. The app running the script needs Accessibility and Screen Recording permission.
+
+The animated image at the top of this page comes from `scripts/capture-hero-gif.sh`. It records a short tour of the demo Mac (records only Sectr's window, never the rest of the screen) and needs `ffmpeg`. It moves the pointer for about 20 seconds, so leave the mouse alone while it runs.
 
 ### Make a release
 
