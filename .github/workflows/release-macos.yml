@@ -27,13 +27,22 @@ permissions:
 
 jobs:
   build-macos:
-    runs-on: macos-15
+    # Sectr is built with the macOS 26 SDK (Liquid Glass, FoundationModels): macos-15 only has Xcode 16.
+    runs-on: macos-26
     env:
       HAS_SIGNING: ${{ secrets.MACOS_CERT_P12 != '' }}
       HAS_TAP_KEY: ${{ secrets.TAP_DEPLOY_KEY != '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # A manual run builds the tag it names, not the branch it was started from.
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: Show Xcode and SDK
+        run: |
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-version
 
       - name: Run SectrCore unit tests
         run: swift test
