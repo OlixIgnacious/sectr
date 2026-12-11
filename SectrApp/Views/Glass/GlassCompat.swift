@@ -71,3 +71,29 @@ struct SectrGlassContainer<Content: View>: View {
         }
     }
 }
+/// The app's type scale and semantic colours, so sizes and meanings are chosen in one place.
+///
+/// macOS has no Dynamic Type, and its built-in `.caption` and `.caption2` are both 10 pt, which is
+/// small for information people act on. `sectrCaption` is 11 pt.
+extension Font {
+    /// The big number on an overview card.
+    static let sectrDisplay = Font.system(size: 40, weight: .bold, design: .rounded)
+    static let sectrHero = Font.system(size: 26, weight: .bold, design: .rounded)
+    static let sectrValueLarge = Font.system(size: 20, weight: .semibold, design: .rounded)
+    static let sectrTitle = Font.system(size: 17, weight: .semibold)
+    /// A size or delta in a row.
+    static let sectrValue = Font.system(size: 15, weight: .semibold, design: .rounded)
+    /// Secondary lines, badges and notes.
+    static let sectrCaption = Font.system(size: 11)
+}
+
+extension Color {
+    /// Needs your attention: skipped folders, stale data, warnings. Nothing else uses it as a status.
+    static let sectrAttention = Color.orange
+    /// Something grew. Paired with ▲ glyphs and a + sign, never colour alone.
+    static let sectrGrowth = Color.orange
+    /// Something shrank. Teal rather than green, so growth and shrink stay apart for red-green colour blindness.
+    static let sectrShrink = Color.teal
+    /// Lives in iCloud, not on this disk.
+    static let sectrCloud = Color.cyan
+}

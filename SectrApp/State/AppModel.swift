@@ -22,10 +22,20 @@ public enum WorkspaceTab: String, CaseIterable, Sendable {
 }
 
 public enum ChartColorMode: String, CaseIterable, Sendable {
-    case tonal = "Tonal"
-    case spectrum = "Spectrum"
-    case age = "Age"
-    case status = "Status"
+    /// Each top-level folder its own colour; everything inside it shares that colour.
+    case folders = "By Folder"
+    /// Fresh items bright, old ones faded.
+    case age = "By Age"
+    /// Cloud-only, compressed, protected and other states.
+    case status = "By Status"
+
+    var explanation: String {
+        switch self {
+        case .folders: "Each top-level folder gets its own color, shared by everything inside it."
+        case .age: "Recently changed items are bright; things untouched for a long time fade."
+        case .status: "Shows cloud-only, compressed, protected and developer-cache items."
+        }
+    }
 }
 
 public enum ChartViewMode: String, CaseIterable, Sendable {
@@ -73,9 +83,41 @@ public final class AppModel {
     public var selectedRef: NodeRef?
 
     public var activeTab: WorkspaceTab = .explorer
-    public var colorMode: ChartColorMode = .tonal
-    public var chartMode: ChartViewMode = .orbs
-    public var showLogicalSizes: Bool = false
+    // Chart settings (Settings ▸ Appearance and Sizes), remembered between launches.
+    public var colorMode: ChartColorMode = Settings.colorMode {
+        didSet { UserDefaults.standard.set(colorMode.rawValue, forKey: Settings.Key.colorMode) }
+    }
+    public var chartMode: ChartViewMode = Settings.chartMode {
+        didSet { UserDefaults.standard.set(chartMode.rawValue, forKey: Settings.Key.chartMode) }
+    }
+    /// File sizes (logical) instead of space used on disk (allocated).
+    public var showLogicalSizes: Bool = UserDefaults.standard.bool(forKey: Settings.Key.logicalSizes) {
+        didSet { UserDefaults.standard.set(showLogicalSizes, forKey: Settings.Key.logicalSizes) }
+    }
+
+    /// UserDefaults keys and stored values for the settings window.
+    public enum Settings {
+        public enum Key {
+            public static let colorMode = "sectr.chart.colorMode"
+            public static let chartMode = "sectr.chart.style"
+            public static let logicalSizes = "sectr.sizes.logical"
+            public static let rescanAtLaunch = "sectr.rescanAtLaunch"
+            public static let sky = "sectr.appearance.sky"
+            public static let snow = "sectr.appearance.snow"
+            public static let appleIntelligence = "sectr.intelligence.enabled"
+        }
+
+        static var colorMode: ChartColorMode {
+            UserDefaults.standard.string(forKey: Key.colorMode).flatMap(ChartColorMode.init(rawValue:)) ?? .folders
+        }
+        static var chartMode: ChartViewMode {
+            UserDefaults.standard.string(forKey: Key.chartMode).flatMap(ChartViewMode.init(rawValue:)) ?? .orbs
+        }
+        /// On unless turned off in Settings.
+        static func isOn(_ key: String) -> Bool {
+            UserDefaults.standard.object(forKey: key) as? Bool ?? true
+        }
+    }
 
     public var storedScans: [StoredScanRecord] = []
     public var diffReport: SnapshotDiffReport?
@@ -204,6 +246,7 @@ public final class AppModel {
     }
 
     public init() {
+        if Self.isDemo { Permissions.homeDirectoryOverride = DemoDisk.home }
         #if APP_STORE
         DistributionProfile.configure(.appStore)
         self.fdaGranted = true
@@ -212,13 +255,17 @@ public final class AppModel {
         DistributionProfile.configure(.direct)
         self.fdaGranted = Permissions.hasFullDiskAccess()
         #endif
-        self.snapshotStore = try? SnapshotStore()
+        self.snapshotStore = Self.isDemo ? Self.makeDemoStore() : try? SnapshotStore()
         if FeatureFlags.cloudAuditEnabled {
             self.s3Configs = KeychainStore.load([S3Credentials].self, account: "s3-configs-list") ?? []
             self.googleDriveTokens = KeychainStore.load(GoogleDriveTokens.self, account: GoogleDriveProvider.keychainAccount)
             self.driveForDesktopDetected = !GoogleDriveProvider.detectDriveForDesktopDirectories().isEmpty
         }
-        loadSummaryAtLaunch()
+        if Self.isDemo {
+            installDemo()
+        } else {
+            loadSummaryAtLaunch()
+        }
         refreshStoredScansAndDiff()
 
         #if !APP_STORE
@@ -235,6 +282,7 @@ public final class AppModel {
     }
 
     public func refreshFDAStatus() {
+        guard !Self.isDemo else { return }
         #if !APP_STORE
         fdaGranted = Permissions.hasFullDiskAccess()
         #endif
@@ -275,6 +323,10 @@ public final class AppModel {
     }
 
     public func startScan(target: ScanTarget, workers: Int = 8, qos: ScanQoS = .userInitiated) {
+        guard !Self.isDemo else {
+            lastActionMessage = "This is the demo Mac: scanning is off."
+            return
+        }
         #if APP_STORE
         let resolvedTarget: ScanTarget
         switch target {
@@ -443,11 +495,50 @@ public final class AppModel {
         isBackgroundThrottledScan = false
     }
 
+    // MARK: - Demo Mac (`--demo`), for screenshots
+
+    /// `--demo`: Sectr shows an invented Mac (`DemoDisk`) instead of this one. Its scan history is a
+    /// temporary database seeded with four earlier demo weeks, and nothing on this Mac is scanned, moved or
+    /// queried (no rescan, no Trash, no Ollama). Used to take README and App Store screenshots.
+    nonisolated public static let isDemo = CommandLine.arguments.contains("--demo")
+
+    /// The demo Mac's disk instead of this one's, for the sidebar orb and the menu bar.
+    public var demoCapacity: VolumeCapacity? { Self.isDemo ? DemoDisk.capacity : nil }
+
+    private static func makeDemoStore() -> SnapshotStore? {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("SectrDemo", isDirectory: true)
+        try? FileManager.default.removeItem(at: directory)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        guard let store = try? SnapshotStore(databaseURL: directory.appendingPathComponent("snapshots.sqlite")) else { return nil }
+        for week in 0..<4 { _ = try? store.record(snapshot: DemoDisk.snapshot(week: week), scanKind: .full) }
+        return store
+    }
+
+    private func installDemo() {
+        let snapshot = DemoDisk.snapshot(week: 4)
+        _ = try? snapshotStore?.record(snapshot: snapshot, scanKind: .full)
+        installSnapshot(snapshot)
+        fdaGranted = true
+        // `-SectrDemoExplain /Users/alex/…` opens What Is This? for that item, for its screenshot.
+        if let path = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)["SectrDemoExplain"] as? String {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1.5))
+                if let ref = tree?.resolveRef(forDiskPath: "/System/Volumes/Data" + path) { explain(ref) }
+            }
+        }
+    }
+
     /// The one automatic scan: when Sectr starts, it rescans the location it scanned last, so what's on
     /// screen is current. Nothing else rescans or refreshes on its own (see `watchesFileChanges`).
     /// In the App Store edition only a location the user still grants is rescanned, so it never prompts.
     private func rescanAtLaunch() {
         guard !isScanning, let target = lastScanTarget else { return }
+        guard Settings.isOn(Settings.Key.rescanAtLaunch) else {
+            SectrLog.scan.info("No rescan at launch: turned off in Settings")
+            return
+        }
+        // For development: launch on the stored summary without scanning (`open … --args --no-launch-scan`).
+        if CommandLine.arguments.contains("--no-launch-scan") { return }
         #if APP_STORE
         guard case .folder(let url) = target,
               bookmarks.grantedLocations.contains(where: { $0.url.standardizedFileURL.path == url.standardizedFileURL.path })
@@ -631,6 +722,11 @@ public final class AppModel {
 
     public func recycleReviewItems() {
         guard !reviewItems.isEmpty else { return }
+        guard !Self.isDemo else {
+            isConfirmingTrash = false
+            lastActionMessage = "This is the demo Mac: nothing was moved."
+            return
+        }
         // Re-check at the last moment, in case an item reached the list some other way.
         let ownData = Self.ownDataExclusionPaths
         let blocked = reviewItems.filter { DeletionGuard.protectionReason(forPath: $0.diskPath, ownDataDirectories: ownData) != nil }
@@ -1066,7 +1162,8 @@ public final class AppModel {
             let findings = DevBloatScanner.scan(tree: tree)
             SectrLog.devBloat.info("Dev & AI Bloat refresh #\(generation, privacy: .public): \(findings.count, privacy: .public) findings in \(SectrLog.elapsedMs(since: bloatStart), privacy: .public) ms")
             let hasOllama = findings.contains { $0.ruleName == "Ollama Local Models" }
-            let models = hasOllama ? await DevBloatScanner.fetchOllamaModels() : []
+            // The demo Mac lists invented models; asking Ollama would show this Mac's real ones.
+            let models = !hasOllama ? [] : Self.isDemo ? DemoDisk.ollamaModels : await DevBloatScanner.fetchOllamaModels()
             await MainActor.run { [weak self] in
                 guard let self, self.devBloatGeneration == generation else { return }
                 self.devBloatFindings = Self.stableMerge(old: self.devBloatFindings, new: findings)
@@ -1108,6 +1205,7 @@ public final class AppModel {
     }
 
     public func removeOllamaModel(_ modelName: String) {
+        guard !Self.isDemo else { lastActionMessage = "This is the demo Mac: nothing was removed."; return }
         guard let exe = DevBloatScanner.resolveToolPath(candidates: [
             "/usr/local/bin/ollama",
             "/opt/homebrew/bin/ollama",
@@ -1121,6 +1219,7 @@ public final class AppModel {
     }
 
     public func runDevCLICleanup(executablePath: String, arguments: [String]) {
+        guard !Self.isDemo else { lastActionMessage = "This is the demo Mac: nothing was run."; return }
         Task {
             let res = await DevBloatScanner.runCLICleanup(executablePath: executablePath, arguments: arguments)
             self.cliCleanupResult = res

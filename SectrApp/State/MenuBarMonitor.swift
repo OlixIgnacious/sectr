@@ -40,7 +40,7 @@ public final class MenuBarMonitor {
 
     /// Sub-millisecond `fstatfs` poll—never runs `volumeAvailableCapacityForImportantUsageKey` or disk scans.
     public func refreshCapacityFast() {
-        volumeCapacity = VolumeTelemetry.statfsCapacity(path: "/")
+        volumeCapacity = AppModel.isDemo ? DemoDisk.capacity : VolumeTelemetry.statfsCapacity(path: "/")
     }
 
     public var menuBarTitle: String {

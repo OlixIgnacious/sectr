@@ -247,31 +247,39 @@ enum OrbLayout {
     /// `sizes` are the children's sizes (any unit), biggest first. Fits the ring inside `width` × `height`,
     /// leaving room for a label under or over each child.
     static func place(sizes: [Float], width: Float, height: Float) -> (parentRadius: Float, children: [Slot]) {
-        var big = min(width, height) * 0.22
-        let gap: Float = 22, labelRoom: Float = 34
+        var big = min(width, height) * 0.19
+        let gap: Float = 40, labelRoom: Float = 34
         let maxSize = max(sizes.max() ?? 1, 1)
-        func radii(_ scale: Float) -> [Float] { sizes.map { max(10, scale * 0.52 * sqrt(max($0, 0) / maxSize)) } }
-        var rs = radii(big), angles: [Float] = []
-        for _ in 0..<6 {                                                  // shrink until everything fits the view
+        func radii(_ scale: Float) -> [Float] { sizes.map { max(9, scale * 0.42 * sqrt(max($0, 0) / maxSize)) } }
+        // Small children alternate onto an outer orbit, so a long tail doesn't crowd one tight ring.
+        func distances(_ rs: [Float], _ scale: Float) -> [Float] {
+            rs.enumerated().map { i, r in
+                let outer: Float = (i >= 3 && i % 2 == 1 && r < scale * 0.22) ? scale * 0.45 : 0
+                return scale + gap + r + outer
+            }
+        }
+        var rs = radii(big), ds = distances(rs, big), angles: [Float] = []
+        for _ in 0..<8 {                                                  // shrink until everything fits the view
             rs = radii(big)
-            angles = balancedAngles(radii: rs, parentRadius: big, gap: gap)
-            let extentX = zip(rs, angles).map { abs(cos($1)) * (big + gap + $0) + $0 }.max() ?? big
-            let extentY = zip(rs, angles).map { abs(sin($1)) * (big + gap + $0) + $0 + labelRoom }.max() ?? big
+            ds = distances(rs, big)
+            angles = balancedAngles(radii: rs, distances: ds, gap: gap)
+            let extentX = zip(zip(rs, ds), angles).map { rd, a in abs(cos(a)) * rd.1 + rd.0 }.max() ?? big
+            let extentY = zip(zip(rs, ds), angles).map { rd, a in abs(sin(a)) * rd.1 + rd.0 + labelRoom }.max() ?? big
             let fit = min((width / 2 - 12) / max(extentX, big), (height / 2 - 8) / max(extentY, big + labelRoom))
             if fit >= 1 { break }
             big *= max(0.6, fit)
         }
-        let slots = zip(rs, angles).map { r, a in Slot(x: cos(a) * (big + gap + r), y: sin(a) * (big + gap + r), radius: r) }
+        let slots = zip(zip(rs, ds), angles).map { rd, a in Slot(x: cos(a) * rd.1, y: sin(a) * rd.1, radius: rd.0) }
         return (big, slots)
     }
 
     /// Angles (radians, 0 = right, clockwise on screen) for children of the given radii around a parent:
     /// the biggest go into evenly spaced slots in a spreading order (0, 1/2, 1/4, 3/4, …) so heavy children sit
     /// roughly opposite each other, then neighbours are pushed apart until none overlap.
-    static func balancedAngles(radii: [Float], parentRadius: Float, gap: Float) -> [Float] {
+    static func balancedAngles(radii: [Float], distances: [Float], gap: Float) -> [Float] {
         let n = radii.count
         guard n > 0 else { return [] }
-        let widths = radii.map { 2 * asin(min(0.99, ($0 + gap / 2) / (parentRadius + gap + $0))) }
+        let widths = zip(radii, distances).map { r, d in 2 * asin(min(0.99, (r + gap / 2) / d)) }
         var slotOf = [Int](repeating: -1, count: n)
         var taken = Set<Int>()
         for rank in 0..<n {

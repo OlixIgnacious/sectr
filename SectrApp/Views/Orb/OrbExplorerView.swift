@@ -56,7 +56,7 @@ struct OrbExplorerFolder: Equatable {
             case .age, .status:      // these modes carry meaning: use the charts' own colours
                 color = linearRGB(ChartPalette.color(depth: 0, siblingIndex: index, angleFraction: 0, mode: colorMode,
                                                      flags: node?.flags ?? [], modTime: node?.modTime ?? 0, isOther: false))
-            case .tonal, .spectrum:
+            case .folders:
                 color = linearRGB(palette[index % palette.count])
             }
             return OrbExplorerItem(key: .node(kid.ref), ref: kid.ref, name: tree.name(of: kid.ref), size: kid.size, share: share,
@@ -107,6 +107,8 @@ struct OrbExplorerView: View {
     let onStepUp: () -> Void
     let onStage: (NodeRef) -> Void
     var onExplain: (NodeRef) -> Void = { _ in }
+    /// Whether the folder has a parent to go back up to.
+    var canStepUp = false
 
     var body: some View {
         let folder = OrbExplorerFolder.build(tree: tree, zoomRoot: zoomRoot, colorMode: colorMode, showLogicalSizes: showLogicalSizes)
@@ -122,7 +124,8 @@ struct OrbExplorerView: View {
                 explain: onExplain,
                 reveal: { FileActions.revealInFinder(path: tree.fullDiskPath(for: $0)) },
                 copyPath: { FileActions.copyToPasteboard(tree.displayPath(for: $0)) }
-            )
+            ),
+            canStepUp: canStepUp
         )
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(folder.name), \(SizeFormatter.string(fromBytes: folder.size))")
@@ -153,6 +156,10 @@ struct OrbExplorerActions {
 struct OrbHoverCard: View {
     let item: OrbExplorerItem
     let isSummary: Bool
+    /// Shown for a sector of the centre orb, where a click goes back up instead of opening the item.
+    var hintOverride: String? = nil
+    /// The usage hint fades away once you've seen it a few times.
+    @AppStorage("sectr.hoverHintsSeen") private var hintsSeen = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -169,7 +176,7 @@ struct OrbHoverCard: View {
                 .font(.callout.monospacedDigit())
             if let details {
                 Text(details)
-                    .font(.caption)
+                    .font(.sectrCaption)
                     .foregroundStyle(.secondary)
             }
             if item.isCloud || item.isDevBloat {
@@ -177,14 +184,15 @@ struct OrbHoverCard: View {
                     if item.isCloud { Label("In iCloud", systemImage: "icloud") }
                     if item.isDevBloat { Label("Dev & AI Bloat", systemImage: "hammer") }
                 }
-                .font(.caption)
+                .font(.sectrCaption)
                 .foregroundStyle(.secondary)
             }
-            if let hint {
+            if let hint, hintsSeen < 30 {
                 Text(hint)
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                    .font(.sectrCaption)
+                    .foregroundStyle(.secondary)
                     .padding(.top, 1)
+                    .onAppear { hintsSeen += 1 }
             }
         }
         .padding(.horizontal, 14)
@@ -214,6 +222,7 @@ struct OrbHoverCard: View {
     }
 
     private var hint: String? {
+        if let hintOverride { return hintOverride }
         guard item.key != .others else { return nil }
         return item.isDirectory ? "Click to open · Right-click: What Is This?" : "Right-click: What Is This?"
     }
@@ -227,11 +236,13 @@ private final class PassthroughHostingView<Content: View>: NSHostingView<Content
 private struct OrbExplorerRepresentable: NSViewRepresentable {
     let folder: OrbExplorerFolder
     let actions: OrbExplorerActions
+    let canStepUp: Bool
 
     func makeNSView(context: Context) -> OrbExplorerNSView { OrbExplorerNSView() }
 
     func updateNSView(_ view: OrbExplorerNSView, context: Context) {
         view.actions = actions
+        view.canStepUp = canStepUp
         view.show(folder)
     }
 
@@ -259,6 +270,12 @@ private final class StageOrb {
     let phase = Float.random(in: 0..<15)
     let spinStart = Float.random(in: 0..<6)
     var spin: Float = 0
+    /// A few points of slow, per-orb drift, on screen only (layout and springs don't see it).
+    var dx: Float = 0, dy: Float = 0
+    var sx: Float { x + dx }
+    var sy: Float { y + dy }
+    /// The side its label sits on, kept while it stays clear so drifting doesn't flip it.
+    var labelSide = -1
     let label = CATextLayer()
     /// The label's text aligned left, centred and right, and its size.
     var labelText: [NSAttributedString] = []
@@ -301,6 +318,8 @@ private final class StageOrb {
 @MainActor
 final class OrbExplorerNSView: NSView, MTKViewDelegate {
     var actions: OrbExplorerActions?
+    /// Whether clicking the centre orb can go back up (not at the top of the scan).
+    var canStepUp = false
 
     private let metalView = MTKView(frame: .zero, device: MTLCreateSystemDefaultDevice())
     private let labelLayer = CALayer()
@@ -313,11 +332,13 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
     private var clock: Double = 0
     private var lastFrame = CACurrentMediaTime()
     private var isOnScreen = false
-    private let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     private var trackingArea: NSTrackingArea?
     /// The glass hover card, its target, and the pending show (it waits a moment so passing over orbs stays quiet).
     private var card: PassthroughHostingView<AnyView>?
     private var cardIndex = -1
+    /// Whether the card describes a sector of the centre orb (its hint differs).
+    private var cardOnSector = false
     private var cardShowTask: Task<Void, Never>?
     private var lastPointer = NSPoint.zero
 
@@ -537,13 +558,13 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
         let view = bounds.insetBy(dx: 4, dy: 4)
         let center = stageCenter
         var circles: [(CGPoint, CGFloat)] = []
-        if let parent { circles.append((CGPoint(x: CGFloat(parent.x), y: CGFloat(parent.y)), CGFloat(parent.r) + 4)) }
-        for orb in children where orb.delay <= 0 { circles.append((CGPoint(x: CGFloat(orb.x), y: CGFloat(orb.y)), CGFloat(orb.r) + 4)) }
+        if let parent { circles.append((CGPoint(x: CGFloat(parent.sx), y: CGFloat(parent.sy)), CGFloat(parent.r) + 4)) }
+        for orb in children where orb.delay <= 0 { circles.append((CGPoint(x: CGFloat(orb.sx), y: CGFloat(orb.sy)), CGFloat(orb.r) + 4)) }
         var taken: [CGRect] = []
 
         if let parent {
             let size = parent.labelSize
-            let frame = CGRect(x: CGFloat(parent.x) - size.width / 2, y: CGFloat(parent.y) - size.height / 2, width: size.width, height: size.height)
+            let frame = CGRect(x: CGFloat(parent.sx) - size.width / 2, y: CGFloat(parent.sy) - size.height / 2, width: size.width, height: size.height)
             parent.label.frame = frame
             parent.label.opacity = parent.alpha > 0.5 ? 1 : parent.alpha
             taken.append(frame)
@@ -557,7 +578,7 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
         enum Side { case right, left, above, below }
         for orb in children.sorted(by: { $0.r > $1.r }) {
             guard !orb.labelText.isEmpty else { continue }
-            let c = CGPoint(x: CGFloat(orb.x), y: CGFloat(orb.y)), r = CGFloat(orb.r), size = orb.labelSize
+            let c = CGPoint(x: CGFloat(orb.sx), y: CGFloat(orb.sy)), r = CGFloat(orb.r), size = orb.labelSize
             let dx = c.x - CGFloat(center.x), dy = c.y - CGFloat(center.y)
             let outward: Side = abs(dx) > abs(dy) * 0.8 ? (dx > 0 ? .right : .left) : (dy > 0 ? .below : .above)
             let order: [Side] = {
@@ -576,13 +597,19 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
                 case .below: return CGRect(x: c.x - size.width / 2, y: c.y + r + 6, width: size.width, height: size.height)
                 }
             }
-            var chosen = order[0]
-            for side in order {
+            func isClear(_ side: Side) -> Bool {
                 let f = frame(side)
-                let clear = view.contains(f) && !taken.contains(where: { $0.intersects(f) })
+                return view.contains(f) && !taken.contains(where: { $0.intersects(f) })
                     && !circles.contains(where: { !($0.0 == c) && intersects(f, circle: $0) })
-                if clear { chosen = side; break }
             }
+            let sides: [Side] = [.right, .left, .above, .below]
+            var chosen = order[0]
+            if orb.labelSide >= 0, isClear(sides[orb.labelSide]) {
+                chosen = sides[orb.labelSide]                              // keep it where it was
+            } else {
+                for side in order where isClear(side) { chosen = side; break }
+            }
+            orb.labelSide = sides.firstIndex(of: chosen) ?? -1
             let f = frame(chosen)
             let wanted = chosen == .right ? 0 : chosen == .left ? 2 : 1
             if orb.shownLabel != wanted { orb.label.string = orb.labelText[wanted]; orb.shownLabel = wanted }
@@ -607,10 +634,10 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
     private func hit(_ point: NSPoint) -> Int? {
         let px = Float(point.x), py = Float(point.y)
         for orb in children.reversed() where orb.delay <= 0 && orb.alpha > 0.5 {
-            if hypot(px - orb.x, py - orb.y) < orb.r * 0.95 { return orb.index }
+            if hypot(px - orb.sx, py - orb.sy) < orb.r * 0.95 { return orb.index }
         }
         guard let parent, let folder, parent.alpha > 0.5 else { return nil }
-        let dx = (px - parent.x) / parent.r, dz = -(py - parent.y) / parent.r
+        let dx = (px - parent.sx) / parent.r, dz = -(py - parent.sy) / parent.r
         let rr = dx * dx + dz * dz
         guard rr < 0.95 else { return nil }
         var v = SIMD3<Float>(dx, -sqrt(1 - rr), dz)
@@ -640,7 +667,8 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
         let index = hit(point) ?? -1
         if index != hot { hot = index; wake() }
         let item = item(at: index)
-        (item?.isDirectory == true || (item != nil && item?.ref != nil) ? NSCursor.pointingHand : NSCursor.arrow).set()
+        let clickable = childOrb(at: point).map { self.item(at: $0)?.ref != nil } ?? (isOnParent(point) && canStepUp)
+        (clickable ? NSCursor.pointingHand : NSCursor.arrow).set()
         updateCard()
     }
 
@@ -661,8 +689,9 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
     /// moves to another orb, and keeps it beside the pointer.
     private func updateCard() {
         guard hot >= 0, let item = item(at: hot) else { hideCard(); return }
+        let onSector = childOrb(at: lastPointer) == nil
         if cardIndex == hot, let card, card.alphaValue > 0 {
-            positionCard()
+            if onSector != cardOnSector { fillCard(with: item, index: hot) } else { positionCard() }
             return
         }
         if card?.alphaValue ?? 0 > 0 {
@@ -684,7 +713,12 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
     }
 
     private func fillCard(with item: OrbExplorerItem, index: Int) {
-        let view = AnyView(OrbHoverCard(item: item, isSummary: folder?.isSummary ?? false))
+        let onSector = childOrb(at: lastPointer) == nil
+        cardOnSector = onSector
+        let override: String? = onSector
+            ? (canStepUp ? "Click to go back up · Click its orb to open" : "Click its orb to open · Right-click: What Is This?")
+            : nil
+        let view = AnyView(OrbHoverCard(item: item, isSummary: folder?.isSummary ?? false, hintOverride: override))
         if let card {
             card.rootView = view
         } else {
@@ -713,7 +747,7 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
         }
 
         let hovered = children.first { $0.index == cardIndex && $0.role == .child && $0.delay <= 0 }
-        guard let orb = hovered, hypot(Float(lastPointer.x) - orb.x, Float(lastPointer.y) - orb.y) < orb.r * 1.05 else {
+        guard let orb = hovered, hypot(Float(lastPointer.x) - orb.sx, Float(lastPointer.y) - orb.sy) < orb.r * 1.05 else {
             // A sector of the big orb: below and to the right of the pointer, flipped to stay in view.
             let gap: CGFloat = 18
             var x = lastPointer.x + gap, y = lastPointer.y + gap
@@ -723,7 +757,7 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
             return
         }
 
-        let c = CGPoint(x: CGFloat(orb.x), y: CGFloat(orb.y)), r = CGFloat(orb.r), gap: CGFloat = 12
+        let c = CGPoint(x: CGFloat(orb.sx), y: CGFloat(orb.sy)), r = CGFloat(orb.r), gap: CGFloat = 12
         let candidates = [
             CGPoint(x: c.x + r + gap, y: c.y - size.height / 2),                 // right
             CGPoint(x: c.x - r - gap - size.width, y: c.y - size.height / 2),    // left
@@ -735,7 +769,7 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
         var obstacles: [CGRect] = []
         for other in ([parent].compactMap { $0 } + children) where other !== orb && other.delay <= 0 && other.alpha > 0.3 {
             let rr = CGFloat(other.r) * 0.85
-            obstacles.append(CGRect(x: CGFloat(other.x) - rr, y: CGFloat(other.y) - rr, width: rr * 2, height: rr * 2))
+            obstacles.append(CGRect(x: CGFloat(other.sx) - rr, y: CGFloat(other.sy) - rr, width: rr * 2, height: rr * 2))
         }
         for other in ([parent].compactMap { $0 } + children) where other.delay <= 0 { obstacles.append(other.label.frame) }
         let own = CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)
@@ -772,7 +806,24 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
     }
 
     override func mouseUp(with event: NSEvent) {
-        if let item = item(at: hit(convert(event.locationInWindow, from: nil))) { actions?.open(item) }
+        let point = convert(event.locationInWindow, from: nil)
+        if let index = childOrb(at: point), let item = item(at: index) {
+            actions?.open(item)
+        } else if isOnParent(point), canStepUp {
+            hideCard()
+            actions?.stepUp()                                             // the centre orb takes you back out
+        }
+    }
+
+    /// A child's own orb under the point (not a sector of the centre orb).
+    private func childOrb(at point: NSPoint) -> Int? {
+        let px = Float(point.x), py = Float(point.y)
+        return children.reversed().first { $0.delay <= 0 && $0.alpha > 0.5 && hypot(px - $0.sx, py - $0.sy) < $0.r * 0.95 }?.index
+    }
+
+    private func isOnParent(_ point: NSPoint) -> Bool {
+        guard let parent, parent.alpha > 0.5 else { return false }
+        return hypot(Float(point.x) - parent.sx, Float(point.y) - parent.sy) < parent.r * 0.97
     }
 
     override func keyDown(with event: NSEvent) {
@@ -861,7 +912,15 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
             guard orb.delay <= 0 else { return }
             let isParent = orb.role == .parent
             orb.spin = orb.spinStart + Float(clock) * (isParent ? 0.12 : 0.2)
-            var instance = OrbFieldInstance(center: SIMD2(orb.x, orb.y), radius: orb.r, alpha: orb.alpha, gather: orb.gather,
+            if orb.role == .child && !reduceMotion {
+                // Each child bobs on its own slow path, a little more for bigger orbs.
+                let amp = min(7, 2.5 + orb.r * 0.08), t = Float(clock)
+                orb.dx = amp * sin(t * 0.31 + orb.phase)
+                orb.dy = amp * 0.8 * cos(t * 0.23 + orb.phase * 1.7)
+            } else {
+                orb.dx = 0; orb.dy = 0
+            }
+            var instance = OrbFieldInstance(center: SIMD2(orb.sx, orb.sy), radius: orb.r, alpha: orb.alpha, gather: orb.gather,
                                             phase: orb.phase, spin: orb.spin, foldScale: isParent ? 0.7 : 0.45, seed: orb.seed)
             if isParent, let folder {
                 var acc: Float = 0

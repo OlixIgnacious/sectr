@@ -4,17 +4,16 @@ import SwiftUI
 public struct DevBloatView: View {
     @Bindable var model: AppModel
     @State private var selectedFilter: BloatFilter = .all
+    /// The category opened from the overview; nil shows the overview.
+    @State private var openCategory: BloatCategory?
     @State private var showExcluded: Bool = false
     @State private var pendingCLIItem: (title: String, executable: String, args: [String], displayCmd: String, note: String)?
     @State private var pendingOllamaDelete: OllamaModelEntry?
 
     enum BloatFilter: String, CaseIterable, Identifiable {
         case all = "All"
-        case safeOnly = "Safe Only"
-        case stale30 = "Stale (> 30d)"
-        case ai = "AI & LLMs"
-        case mobile = "Mobile"
-        case dependencies = "Dependencies"
+        case safeOnly = "Safe to remove"
+        case stale30 = "Unused 30+ days"
 
         var id: String { rawValue }
     }
@@ -41,26 +40,34 @@ public struct DevBloatView: View {
                         .disabled(model.isScanning)
                 }
             } else {
-                heroSummaryHeader
-                Divider()
-                filterStrip
-                Divider()
-
-                if let res = model.cliCleanupResult {
-                    cliResultBanner(res)
-                    Divider()
+                ScrollView {
+                    VStack(spacing: 16) {
+                        if let res = model.cliCleanupResult {
+                            cliResultBanner(res)
+                        }
+                        if let category = openCategory {
+                            categoryDetail(category)
+                                .transition(.move(edge: .trailing).combined(with: .opacity))
+                        } else if model.devBloatFindings.isEmpty {
+                            heroSummaryHeader
+                            ContentUnavailableView(
+                                "Nothing to Clean Up",
+                                systemImage: "sparkles",
+                                description: Text("No large developer or AI caches were found in this scan.")
+                            )
+                        } else {
+                            heroSummaryHeader
+                            categoryGrid
+                                .transition(.move(edge: .leading).combined(with: .opacity))
+                        }
+                    }
+                    .animation(.smooth(duration: 0.3), value: openCategory)
+                    .frame(maxWidth: 920)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 18)
+                    .frame(maxWidth: .infinity)
                 }
-
-                let visible = filteredFindings
-                if visible.isEmpty {
-                    ContentUnavailableView(
-                        "No Matching Artifacts",
-                        systemImage: "sparkles",
-                        description: Text("Try switching the filter or scanning your home/project directories.")
-                    )
-                } else {
-                    findingsList(visible)
-                }
+                .scrollContentBackground(.hidden)
             }
         }
         .confirmationDialog(
@@ -107,126 +114,251 @@ public struct DevBloatView: View {
         }
     }
 
-    // MARK: - Hero Summary & Category Proportion Bar
+    // MARK: - Hero: the total, a ring by category, one safe action
+
+    private var categoryTotals: [(category: BloatCategory, bytes: UInt64)] {
+        let nonExcluded = model.devBloatFindings.filter { !$0.excludedByDefault }
+        return BloatCategory.allCases.compactMap { cat in
+            let bytes = nonExcluded.filter { $0.category == cat }.reduce(0 as UInt64) { $0 &+ $1.allocatedSize }
+            return bytes > 0 ? (cat, bytes) : nil
+        }
+    }
 
     private var heroSummaryHeader: some View {
         let nonExcluded = model.devBloatFindings.filter { !$0.excludedByDefault }
         let safeTrashable = nonExcluded.filter { $0.safetyTier == .safeCache && $0.action == .trash }
         let safeBytes = safeTrashable.reduce(0 as UInt64) { $0 &+ $1.allocatedSize }
-        let totalBytes = max(1, model.totalReclaimableBloatBytes)
+        let totals = categoryTotals
 
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 16) {
+        return HStack(alignment: .center, spacing: 26) {
+            CategoryRing(segments: totals.map { (Double($0.bytes), categoryColor($0.category)) },
+                         label: SizeFormatter.string(fromBytes: model.totalReclaimableBloatBytes))
+                .frame(width: 132, height: 132)
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Potentially Reclaimable Dev & AI Footprint")
-                        .font(.caption)
+                    Text("Reclaimable developer & AI space")
+                        .font(.callout)
                         .foregroundStyle(.secondary)
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Text(SizeFormatter.string(fromBytes: model.totalReclaimableBloatBytes))
-                            .font(.system(size: 26, weight: .bold).monospacedDigit())
-                        Text("\(nonExcluded.count) items")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        if safeBytes > 0 {
-                            Text("• \(SizeFormatter.string(fromBytes: safeBytes)) safe caches")
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(.green)
-                        }
-                    }
+                    Text(SizeFormatter.string(fromBytes: model.totalReclaimableBloatBytes))
+                        .font(.sectrDisplay.monospacedDigit())
+                        .contentTransition(.numericText())
+                    Text(safeBytes > 0
+                         ? "\(nonExcluded.count) items · \(SizeFormatter.string(fromBytes: safeBytes)) is cache that rebuilds itself"
+                         : "\(nonExcluded.count) items")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
                 }
 
-                Spacer()
+                // Legend: each category with its share.
+                FlowLegend(items: totals.map { (categoryColor($0.category), $0.category.rawValue, SizeFormatter.string(fromBytes: $0.bytes)) })
 
                 if !safeTrashable.isEmpty {
                     let allSafeStaged = safeTrashable.allSatisfy { model.isInReviewList($0.diskPath) }
                     Button {
                         model.stageAllSafeCaches()
                     } label: {
-                        Label(
-                            allSafeStaged ? "All Safe Caches Staged ✓" : "Stage All Safe Caches (\(SizeFormatter.string(fromBytes: safeBytes)))",
-                            systemImage: allSafeStaged ? "checkmark.circle.fill" : "tray.and.arrow.down.fill"
-                        )
+                        Label(allSafeStaged ? "Safe caches are on the Review List" : "Stage safe caches · \(SizeFormatter.string(fromBytes: safeBytes))",
+                              systemImage: allSafeStaged ? "checkmark.circle.fill" : "tray.and.arrow.down.fill")
+                            .padding(.horizontal, 4)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .sectrGlassButton(prominent: !allSafeStaged)
                     .tint(allSafeStaged ? .green : .accentColor)
+                    .controlSize(.large)
                     .disabled(allSafeStaged)
+                    .help("Adds only caches that rebuild themselves. Nothing is moved until you confirm in the Review List.")
                 }
             }
-
-            // Segmented proportion bar across categories
-            GeometryReader { geo in
-                HStack(spacing: 2) {
-                    ForEach(BloatCategory.allCases) { cat in
-                        let catBytes = nonExcluded
-                            .filter { $0.category == cat }
-                            .reduce(0 as UInt64) { $0 &+ $1.allocatedSize }
-                        if catBytes > 0 {
-                            let frac = CGFloat(catBytes) / CGFloat(totalBytes)
-                            RoundedRectangle(cornerRadius: 3)
-                                .fill(categoryColor(cat))
-                                .frame(width: max(6, (geo.size.width - 12) * frac))
-                        }
-                    }
-                }
-            }
-            .frame(height: 10)
-
-            // Legend pills
-            HStack(spacing: 14) {
-                ForEach(BloatCategory.allCases) { cat in
-                    let catBytes = nonExcluded
-                        .filter { $0.category == cat }
-                        .reduce(0 as UInt64) { $0 &+ $1.allocatedSize }
-                    if catBytes > 0 {
-                        HStack(spacing: 5) {
-                            Circle()
-                                .fill(categoryColor(cat))
-                                .frame(width: 8, height: 8)
-                            Text("\(cat.rawValue): \(SizeFormatter.string(fromBytes: catBytes))")
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                Spacer()
-            }
+            Spacer(minLength: 0)
         }
-        .padding(14)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.4))
+        .padding(22)
+        .sectrGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous))
     }
 
     private var filterStrip: some View {
-        HStack(spacing: 8) {
-            ForEach(BloatFilter.allCases) { filter in
-                Button {
-                    selectedFilter = filter
-                } label: {
-                    Text(filter.rawValue)
-                        .font(.caption.weight(selectedFilter == filter ? .semibold : .regular))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(
-                            selectedFilter == filter ? Color.accentColor.opacity(0.22) : Color.secondary.opacity(0.10),
-                            in: Capsule()
-                        )
-                        .overlay(
-                            Capsule().strokeBorder(
-                                selectedFilter == filter ? Color.accentColor : Color.clear,
-                                lineWidth: 1
-                            )
-                        )
+        HStack(spacing: 10) {
+            HStack(spacing: 4) {
+                ForEach(BloatFilter.allCases) { filter in
+                    Button {
+                        withAnimation(.smooth(duration: 0.25)) { selectedFilter = filter }
+                    } label: {
+                        Text(filter.rawValue)
+                            .font(.callout.weight(selectedFilter == filter ? .semibold : .regular))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background {
+                                if selectedFilter == filter {
+                                    Capsule().fill(Color.accentColor.opacity(0.85))
+                                }
+                            }
+                            .foregroundStyle(selectedFilter == filter ? .white : .primary)
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
+            .padding(4)
+            .sectrGlass()
 
             Spacer()
 
-            Toggle("Show Excluded", isOn: $showExcluded)
-                .toggleStyle(.checkbox)
-                .font(.caption)
+            Toggle("Show excluded", isOn: $showExcluded)
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .font(.callout)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
+    }
+
+    // MARK: - Overview: one tile per category
+
+    private var categoryGrid: some View {
+        let nonExcluded = model.devBloatFindings.filter { !$0.excludedByDefault }
+        return LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 14)], spacing: 14) {
+            ForEach(BloatCategory.allCases) { category in
+                let items = nonExcluded.filter { $0.category == category }
+                if !items.isEmpty { categoryTile(category, items: items) }
+            }
+        }
+    }
+
+    private func categoryTile(_ category: BloatCategory, items: [DevBloatFinding]) -> some View {
+        let total = items.reduce(0 as UInt64) { $0 &+ $1.allocatedSize }
+        let share = Double(total) / Double(max(1, model.totalReclaimableBloatBytes))
+        let biggest = items.max { $0.allocatedSize < $1.allocatedSize }
+        let safe = items.filter { $0.safetyTier == .safeCache }.count
+        let color = categoryColor(category)
+
+        return Button {
+            selectedFilter = .all
+            openCategory = category
+        } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Image(systemName: categorySymbol(category))
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 38, height: 38)
+                        .background(color.gradient, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(category.rawValue)
+                        .font(.headline)
+                    Text(SizeFormatter.string(fromBytes: total))
+                        .font(.sectrHero.monospacedDigit())
+                }
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.primary.opacity(0.08))
+                        Capsule().fill(color).frame(width: max(5, geo.size.width * min(1, share)))
+                    }
+                }
+                .frame(height: 6)
+                Text(tileSummary(count: items.count, safe: safe, biggest: biggest))
+                    .font(.sectrCaption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, minHeight: 170, alignment: .topLeading)
+            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .sectrGlass(interactive: true, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .accessibilityLabel("\(category.rawValue), \(SizeFormatter.string(fromBytes: total)), \(items.count) items")
+        .accessibilityHint("Shows the items")
+    }
+
+    private func tileSummary(count: Int, safe: Int, biggest: DevBloatFinding?) -> String {
+        var parts = ["\(count) item\(count == 1 ? "" : "s")"]
+        if safe > 0 { parts.append("\(safe) safe to remove") }
+        var text = parts.joined(separator: " · ")
+        if let biggest { text += "\nLargest: \(biggest.ruleName)" }
+        return text
+    }
+
+    // MARK: - Detail: one category's items
+
+    @ViewBuilder
+    private func categoryDetail(_ category: BloatCategory) -> some View {
+        let items = filteredFindings.filter { $0.category == category }
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Button {
+                    openCategory = nil
+                } label: {
+                    Label("All categories", systemImage: "chevron.left")
+                        .font(.callout.weight(.medium))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                }
+                .buttonStyle(.plain)
+                .sectrGlass(interactive: true)
+                .keyboardShortcut(.cancelAction)
+                Spacer()
+            }
+            filterStrip
+            if items.isEmpty {
+                ContentUnavailableView("No Matching Items", systemImage: "line.3.horizontal.decrease.circle",
+                                       description: Text("Try another filter."))
+            } else {
+                categoryCard(category, items: items)
+            }
+        }
+    }
+
+    // MARK: - Category cards
+
+    private func categoryCard(_ category: BloatCategory, items: [DevBloatFinding]) -> some View {
+        let total = items.reduce(0 as UInt64) { $0 &+ $1.allocatedSize }
+        let largest = max(1, items.map(\.allocatedSize).max() ?? 1)
+        let share = Double(total) / Double(max(1, model.totalReclaimableBloatBytes))
+        let color = categoryColor(category)
+
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12) {
+                Image(systemName: categorySymbol(category))
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 38, height: 38)
+                    .background(color.gradient, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(category.rawValue)
+                        .font(.headline)
+                    Text("\(items.count) item\(items.count == 1 ? "" : "s") · \(Int((min(1, share) * 100).rounded())) % of the total")
+                        .font(.sectrCaption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Text(SizeFormatter.string(fromBytes: total))
+                    .font(.sectrValueLarge.monospacedDigit())
+            }
+            .padding(.bottom, 12)
+
+            VStack(spacing: 0) {
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, finding in
+                    if index > 0 { Divider().opacity(0.5) }
+                    findingRow(finding, color: color, fraction: Double(finding.allocatedSize) / Double(largest))
+                }
+            }
+        }
+        .padding(18)
+        .sectrGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+
+    private func categorySymbol(_ category: BloatCategory) -> String {
+        switch category {
+        case .localAI: "brain"
+        case .mobile: "iphone.gen3"
+        case .packageManagers: "shippingbox.fill"
+        case .dependencies: "square.stack.3d.up.fill"
+        case .containers: "cube.transparent.fill"
+        }
     }
 
     private var filteredFindings: [DevBloatFinding] {
@@ -236,45 +368,13 @@ public struct DevBloatView: View {
             case .all: return true
             case .safeOnly: return f.safetyTier == .safeCache
             case .stale30: return f.isStale30Days
-            case .ai: return f.category == .localAI
-            case .mobile: return f.category == .mobile
-            case .dependencies: return f.category == .dependencies || f.category == .packageManagers
             }
         }
     }
 
-    private func findingsList(_ visible: [DevBloatFinding]) -> some View {
-        List {
-            ForEach(BloatCategory.allCases) { category in
-                let items = visible.filter { $0.category == category }
-                if !items.isEmpty {
-                    let catTotal = items.reduce(0 as UInt64) { $0 &+ $1.allocatedSize }
-                    Section {
-                        ForEach(items) { finding in
-                            findingRow(finding)
-                        }
-                    } header: {
-                        HStack(spacing: 6) {
-                            Circle()
-                                .fill(categoryColor(category))
-                                .frame(width: 8, height: 8)
-                            Text(category.rawValue)
-                                .font(.subheadline.weight(.semibold))
-                            Spacer()
-                            Text(SizeFormatter.string(fromBytes: catTotal))
-                                .font(.subheadline.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-            }
-        }
-        .listStyle(.inset)
-    }
-
-    private func findingRow(_ finding: DevBloatFinding) -> some View {
+    private func findingRow(_ finding: DevBloatFinding, color: Color, fraction: Double) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
                         Text(finding.ruleName)
@@ -284,7 +384,7 @@ public struct DevBloatView: View {
 
                         if let age = finding.formattedAge {
                             Text(age)
-                                .font(.caption2)
+                                .font(.sectrCaption)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 1)
                                 .background(
@@ -296,7 +396,7 @@ public struct DevBloatView: View {
 
                         if finding.excludedByDefault {
                             Text("Excluded by default")
-                                .font(.caption2)
+                                .font(.sectrCaption)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 1)
                                 .background(Color.secondary.opacity(0.18), in: Capsule())
@@ -304,14 +404,26 @@ public struct DevBloatView: View {
                     }
 
                     Text(finding.displayPath)
-                        .font(.caption)
+                        .font(.sectrCaption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.head)
 
+                    // How big it is next to the biggest item in its category.
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.primary.opacity(0.07))
+                            Capsule().fill(color.opacity(0.85))
+                                .frame(width: max(4, geo.size.width * min(1, fraction)))
+                        }
+                    }
+                    .frame(height: 5)
+                    .frame(maxWidth: 360)
+                    .accessibilityHidden(true)
+
                     if let note = warningNote(for: finding.action) {
                         Text(note)
-                            .font(.caption2)
+                            .font(.sectrCaption)
                             .foregroundStyle(.orange)
                     }
                 }
@@ -319,7 +431,8 @@ public struct DevBloatView: View {
                 Spacer()
 
                 Text(SizeFormatter.string(fromBytes: finding.allocatedSize))
-                    .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                    .font(.sectrValue.monospacedDigit())
+                    .frame(minWidth: 70, alignment: .trailing)
 
                 actionControl(for: finding)
             }
@@ -330,13 +443,13 @@ public struct DevBloatView: View {
                     ForEach(model.ollamaModels) { m in
                         HStack {
                             Image(systemName: "cpu")
-                                .font(.caption2)
+                                .font(.sectrCaption)
                                 .foregroundStyle(.secondary)
                             Text(m.name)
-                                .font(.caption.monospaced())
+                                .font(.sectrCaption.monospaced())
                             Spacer()
                             Text(m.sizeLabel)
-                                .font(.caption.monospacedDigit())
+                                .font(.sectrCaption.monospacedDigit())
                                 .foregroundStyle(.secondary)
                             if model.isAppStoreEdition {
                                 Button("Copy `rm`") {
@@ -362,7 +475,8 @@ public struct DevBloatView: View {
                 .padding(.top, 2)
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 10)
+        .contentShape(Rectangle())
         .contextMenu {
             Button("What Is This?") { model.explain(finding.ref) }
             Divider()
@@ -382,7 +496,7 @@ public struct DevBloatView: View {
         case .caution: .orange
         }
         return Text(tier.rawValue)
-            .font(.caption2.weight(.medium))
+            .font(.sectrCaption.weight(.medium))
             .padding(.horizontal, 6)
             .padding(.vertical, 1)
             .background(color.opacity(0.16), in: Capsule())
@@ -474,10 +588,10 @@ public struct DevBloatView: View {
                 .foregroundStyle(res.exitCode == 0 ? .green : .orange)
             VStack(alignment: .leading, spacing: 3) {
                 Text(res.advisoryMessage.isEmpty ? "Command exited with code \(res.exitCode)" : res.advisoryMessage)
-                    .font(.caption.weight(.medium))
+                    .font(.sectrCaption.weight(.medium))
                 if !res.output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Text(res.output.trimmingCharacters(in: .whitespacesAndNewlines))
-                        .font(.caption2.monospaced())
+                        .font(.sectrCaption.monospaced())
                         .foregroundStyle(.secondary)
                         .lineLimit(3)
                 }
@@ -487,10 +601,73 @@ public struct DevBloatView: View {
                 model.cliCleanupResult = nil
             }
             .buttonStyle(.plain)
-            .font(.caption)
+            .font(.sectrCaption)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(Color.secondary.opacity(0.10))
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .sectrGlass(tint: (res.exitCode == 0 ? Color.green : Color.orange).opacity(0.15),
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}
+
+/// A ring split by category, with the total in the middle.
+private struct CategoryRing: View {
+    let segments: [(Double, Color)]
+    let label: String
+
+    var body: some View {
+        ZStack {
+            Canvas { context, size in
+                let total = max(segments.reduce(0) { $0 + $1.0 }, 1)
+                let lineWidth: CGFloat = 16
+                let radius = min(size.width, size.height) / 2 - lineWidth / 2
+                let centre = CGPoint(x: size.width / 2, y: size.height / 2)
+                let track = Path { $0.addArc(center: centre, radius: radius, startAngle: .zero, endAngle: .degrees(360), clockwise: false) }
+                context.stroke(track, with: .color(.primary.opacity(0.08)), lineWidth: lineWidth)
+                let gap = segments.count > 1 ? 2.5 : 0
+                var start = -90.0
+                for (value, color) in segments {
+                    let sweep = value / total * 360
+                    guard sweep > gap else { start += sweep; continue }
+                    let arc = Path {
+                        $0.addArc(center: centre, radius: radius, startAngle: .degrees(start + gap / 2),
+                                  endAngle: .degrees(start + sweep - gap / 2), clockwise: false)
+                    }
+                    context.stroke(arc, with: .color(color), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                    start += sweep
+                }
+            }
+            VStack(spacing: 0) {
+                Text(label)
+                    .font(.sectrTitle.monospacedDigit())
+                Text("reclaimable")
+                    .font(.sectrCaption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+/// Category chips that wrap onto more lines when the card is narrow.
+private struct FlowLegend: View {
+    let items: [(Color, String, String)]
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 14) { chips }
+            VStack(alignment: .leading, spacing: 4) { chips }
+        }
+    }
+
+    @ViewBuilder
+    private var chips: some View {
+        ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+            HStack(spacing: 6) {
+                Circle().fill(item.0).frame(width: 8, height: 8)
+                Text(item.1).foregroundStyle(.secondary)
+                Text(item.2).monospacedDigit()
+            }
+            .font(.sectrCaption)
+        }
     }
 }

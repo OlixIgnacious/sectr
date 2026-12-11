@@ -103,7 +103,7 @@ final class DotOrbDriver: NSObject, MTKViewDelegate {
     private var foldScale: Float = 1
     private var lastFrame: CFTimeInterval = CACurrentMediaTime()
     private var isVisible = false
-    private let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     func attach(to view: DotOrbMTKView) {
         guard let device = view.device else { return }

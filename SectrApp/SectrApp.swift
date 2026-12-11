@@ -61,7 +61,20 @@ struct SectrApp: App {
                     .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: [.command])
                 }
                 Divider()
+                // Chart style also lives in Settings ▸ Appearance; these are the shortcuts.
+                ForEach(Array(ChartViewMode.allCases.enumerated()), id: \.element) { index, mode in
+                    Toggle(mode.rawValue, isOn: Binding(
+                        get: { model.chartMode == mode },
+                        set: { if $0 { model.chartMode = mode; model.activeTab = .explorer } }
+                    ))
+                    .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: [.command, .option])
+                }
+                Divider()
             }
+        }
+
+        Settings {
+            SettingsView(model: model, monitor: menuBarMonitor)
         }
 
         MenuBarExtra {
@@ -172,7 +185,7 @@ private enum ScreenshotRunner {
             // 1. Storage - Sunburst
             model.activeTab = .explorer
             model.chartMode = .sunburst
-            model.colorMode = .tonal
+            model.colorMode = .folders
             try? await Task.sleep(for: .milliseconds(1400))
             saveWindowSnapshot(window, to: outURL.appendingPathComponent("storage-sunburst.png"))
 

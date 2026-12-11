@@ -4,7 +4,6 @@ import SwiftUI
 
 public struct MainWorkspaceView: View {
     @Bindable var model: AppModel
-    @State private var isSearchFocused: Bool = false
     /// App Store first run: explain what Sectr can see before the first Open panel.
     @AppStorage("hasSeenAccessExplainer") private var hasSeenAccessExplainer = false
     @State private var isShowingAccessExplainer = false
@@ -12,10 +11,15 @@ public struct MainWorkspaceView: View {
     @State private var diskCapacity: VolumeCapacity?
     /// When free space jumps (something was cleaned up), the orb calms down until this time.
     @State private var calmUntil: Date?
-    /// The item list beside the chart (an inspector column); remembered between launches.
-    @AppStorage("showsItemInspector") private var showsItemInspector = true
+    /// The item list, a glass panel over the chart; off unless you open it, remembered between launches.
+    @AppStorage("sectr.itemList.visible") private var showsItemList = false
+    @AppStorage(AppModel.Settings.Key.sky) private var showsSky = true
+    @AppStorage(AppModel.Settings.Key.snow) private var allowsSnow = true
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var explainer = ItemExplainer()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The Full Disk Access notice can be dismissed; the skipped count in the status pill brings it back.
+    @AppStorage("sectr.fdaBannerDismissed") private var fdaBannerDismissed = false
 
     public init(model: AppModel) {
         self.model = model
@@ -29,6 +33,8 @@ public struct MainWorkspaceView: View {
             detailColumn
         }
         .navigationTitle("")
+        // Reduce Motion: panels and notices appear without sliding or scaling.
+        .transaction { if reduceMotion { $0.animation = nil } }
         // FSEvents are watched only while this window is open.
         .onAppear { model.setMainWindowVisible(true) }
         .task { await watchDiskCapacity() }
@@ -52,52 +58,8 @@ public struct MainWorkspaceView: View {
             }
         }
         .toolbar {
-            ToolbarItemGroup(placement: .navigation) {
-                if model.isAppStoreEdition {
-                    Button {
-                        model.activeTab = .explorer
-                        pickFolderAndScan()
-                    } label: {
-                        Label("Scan Folder or Volume", systemImage: "folder.badge.plus")
-                    }
-                    .help("Choose a folder or volume to scan")
-                    .disabled(model.isScanning)
-
-                    if !model.bookmarks.grantedLocations.isEmpty {
-                        Menu {
-                            ForEach(model.bookmarks.grantedLocations) { loc in
-                                Button {
-                                    model.activeTab = .explorer
-                                    model.startScan(target: .folder(loc.url))
-                                } label: {
-                                    Label(loc.displayName, systemImage: "externaldrive")
-                                }
-                            }
-                        } label: {
-                            Label("Saved Locations", systemImage: "bookmark")
-                        }
-                        .help("Rescan previously granted folders or volumes")
-                        .disabled(model.isScanning)
-                    }
-                } else {
-                    Button {
-                        model.activeTab = .explorer
-                        model.startScan(target: .macintoshHD)
-                    } label: {
-                        Label("Scan Macintosh HD", systemImage: "internaldrive")
-                    }
-                    .help("Scan Macintosh HD")
-                    .disabled(model.isScanning)
-
-                    Button {
-                        model.activeTab = .explorer
-                        pickFolderAndScan()
-                    } label: {
-                        Label("Scan Folder", systemImage: "folder")
-                    }
-                    .help("Scan Folder…")
-                    .disabled(model.isScanning)
-                }
+            ToolbarItem(placement: .navigation) {
+                scanControl
             }
 
             ToolbarItemGroup(placement: .primaryAction) {
@@ -114,15 +76,59 @@ public struct MainWorkspaceView: View {
 
                 if showsInspectorColumn {
                     Button {
-                        withAnimation(.smooth(duration: 0.3)) { showsItemInspector.toggle() }
+                        withAnimation(.smooth(duration: 0.3)) { showsItemList.toggle() }
                     } label: {
-                        Label(showsItemInspector ? "Hide Item List" : "Show Item List", systemImage: "sidebar.trailing")
+                        Label(showsItemList ? "Hide List" : "Show List", systemImage: "list.bullet")
                     }
-                    .help(showsItemInspector ? "Hide the item list" : "Show the item list")
+                    .help(showsItemList ? "Hide the list of items" : "Show the items as a list")
                 }
             }
         }
         .searchable(text: $model.searchQuery, placement: .toolbar, prompt: "Search files")
+    }
+
+    /// Click to rescan the last location; the menu chooses something else to scan.
+    private var scanControl: some View {
+        Menu {
+            if model.isAppStoreEdition {
+                ForEach(model.bookmarks.grantedLocations) { location in
+                    Button {
+                        model.activeTab = .explorer
+                        model.startScan(target: .folder(location.url))
+                    } label: {
+                        Label(location.displayName, systemImage: "externaldrive")
+                    }
+                }
+                if !model.bookmarks.grantedLocations.isEmpty { Divider() }
+                Button("Choose a Folder or Volume…") {
+                    model.activeTab = .explorer
+                    pickFolderAndScan()
+                }
+            } else {
+                Button {
+                    model.activeTab = .explorer
+                    model.startScan(target: .macintoshHD)
+                } label: {
+                    Label("Scan Macintosh HD", systemImage: "internaldrive")
+                }
+                Button {
+                    model.activeTab = .explorer
+                    pickFolderAndScan()
+                } label: {
+                    Label("Scan a Folder…", systemImage: "folder")
+                }
+            }
+        } label: {
+            Label(model.rescanTitle, systemImage: "arrow.clockwise")
+        } primaryAction: {
+            if model.lastScanTarget != nil || !model.isAppStoreEdition {
+                model.rescan()
+            } else {
+                pickFolderAndScan()
+            }
+        }
+        .help("\(model.rescanTitle) (⌘R). Hold for other locations.")
+        .disabled(model.isScanning)
     }
 
     private func closeExplanation() {
@@ -144,6 +150,20 @@ public struct MainWorkspaceView: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             diskOrbCard
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            HStack {
+                SettingsLink {
+                    Label("Settings", systemImage: "gearshape")
+                        .font(.callout)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("Chart style, colors, sizes and more (⌘,)")
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
         }
     }
 
@@ -175,18 +195,17 @@ public struct MainWorkspaceView: View {
         }
     }
 
-    /// Only the toolbar button changes the remembered choice: SwiftUI also writes `false` here when it
-    /// hides the column itself (during a scan, on a tab without a chart), which must not stick.
-    private var inspectorBinding: Binding<Bool> {
-        Binding(
-            get: { showsInspectorColumn && showsItemInspector },
-            set: { _ in }
-        )
-    }
+    private var showsItemPanel: Bool { showsInspectorColumn && showsItemList }
 
     private var detailColumn: some View {
         workspaceContent
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // The day/night sky instead of a flat background.
+            .background {
+                if showsSky {
+                    SkyView(snow: allowsSnow).ignoresSafeArea()
+                }
+            }
             // Notices, status and the Review List float on glass over the bottom of the content.
             .safeAreaInset(edge: .bottom, spacing: 0) { bottomDock }
             .overlay(alignment: .topTrailing) {
@@ -199,7 +218,7 @@ public struct MainWorkspaceView: View {
                         onClose: closeExplanation
                     )
                     .padding(.top, 52)
-                    .padding(.trailing, 12)
+                    .padding(.trailing, showsItemPanel ? 12 + 340 + 10 : 12)
                     .transition(.scale(scale: 0.94, anchor: .topTrailing).combined(with: .opacity))
                 }
             }
@@ -211,10 +230,20 @@ public struct MainWorkspaceView: View {
             }
             // A new scan replaces the tree the answer was about.
             .onChange(of: model.tree?.arenaID) { closeExplanation() }
-            .inspector(isPresented: inspectorBinding) {
-                SidebarListView(model: model)
-                    .inspectorColumnWidth(min: 270, ideal: 340, max: 480)
+            .overlay(alignment: .topTrailing) {
+                if showsItemPanel {
+                    SidebarListView(model: model)
+                        .scrollContentBackground(.hidden)
+                        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        .frame(width: 340)
+                        .sectrGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        .padding(.top, 52)
+                        .padding(.trailing, 12)
+                        .padding(.bottom, 64)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                }
             }
+            .animation(.smooth(duration: 0.3), value: showsItemPanel)
     }
 
     @ViewBuilder
@@ -284,15 +313,12 @@ public struct MainWorkspaceView: View {
     @ViewBuilder
     private var toasts: some View {
         #if !APP_STORE
-        if !model.isAppStoreEdition && !model.fdaGranted {
+        if !model.isAppStoreEdition && !model.fdaGranted && !fdaBannerDismissed {
             fdaBanner
         }
         #endif
         if model.requiresFullRescanAlert {
             rescanBanner
-        }
-        if model.isShowingSummary, !model.isScanning, let meta = model.tree?.metadata {
-            summaryBanner(meta)
         }
         if let msg = model.lastActionMessage {
             actionFeedbackBanner(msg)
@@ -376,36 +402,34 @@ public struct MainWorkspaceView: View {
 
     // MARK: - Chart controls (glass)
 
+    /// Only where you are; chart style, colours and size measure live in Settings.
     private var chartControls: some View {
         HStack(alignment: .top, spacing: 10) {
             breadcrumbPill
             Spacer(minLength: 10)
-            HStack(spacing: 8) {
-                Picker("View", selection: $model.chartMode) {
-                    ForEach(ChartViewMode.allCases, id: \.self) { mode in
-                        Text(mode.rawValue).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-
-                Picker("Color", selection: $model.colorMode) {
-                    ForEach(ChartColorMode.allCases, id: \.self) { mode in
-                        Text(mode.rawValue).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-
-                Toggle("Logical", isOn: $model.showLogicalSizes)
-                    .toggleStyle(.button)
-                    .help("Toggle physical allocated blocks vs logical apparent file sizes")
+            Picker("Chart", selection: $model.chartMode) {
+                Image(systemName: "circle.hexagongrid").tag(ChartViewMode.orbs)
+                    .accessibilityLabel("Orbs")
+                Image(systemName: "chart.pie").tag(ChartViewMode.sunburst)
+                    .accessibilityLabel("Sunburst")
+                Image(systemName: "square.grid.2x2").tag(ChartViewMode.treemap)
+                    .accessibilityLabel("Treemap")
             }
-            .controlSize(.small)
-            .padding(5)
-            .sectrGlass()
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            .help("Orbs, Sunburst or Treemap. More chart options are in Settings.")
+            if model.showLogicalSizes {
+                SettingsLink {
+                    Label("Showing file sizes", systemImage: "doc.text.magnifyingglass")
+                        .font(.sectrCaption)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                }
+                .buttonStyle(.plain)
+                .sectrGlass(interactive: true)
+                .help("Sizes are what files say they are, not the space they use. Change it in Settings ▸ Sizes.")
+            }
         }
     }
 
@@ -492,7 +516,7 @@ public struct MainWorkspaceView: View {
                         .font(.subheadline)
                         .foregroundStyle(.orange)
                     Text("Answer the macOS prompt to continue. Choosing \"Don't Allow\" skips that folder.")
-                        .font(.caption)
+                        .font(.sectrCaption)
                         .foregroundStyle(.secondary)
                 }
 
@@ -501,7 +525,7 @@ public struct MainWorkspaceView: View {
                         .font(.subheadline.monospacedDigit())
                         .foregroundStyle(.secondary)
                     Text(prog.currentPath)
-                        .font(.caption)
+                        .font(.sectrCaption)
                         .foregroundStyle(.tertiary)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -528,10 +552,11 @@ public struct MainWorkspaceView: View {
                             onDrillDown: { model.drillDown(to: $0) },
                             onStepUp: { model.stepUp() },
                             onStage: { model.addToReviewList($0) },
-                            onExplain: { model.explain($0) }
+                            onExplain: { model.explain($0) },
+                            canStepUp: model.breadcrumbs.count > 1
                         )
                     case .sunburst:
-                        SunburstCanvasView(
+                        Sunburst3DView(
                             tree: tree,
                             zoomRoot: zoomRoot,
                             colorMode: model.colorMode,
@@ -539,7 +564,9 @@ public struct MainWorkspaceView: View {
                             onSelect: { model.selectedRef = $0 },
                             onDrillDown: { model.drillDown(to: $0) },
                             onStepUp: { model.stepUp() },
-                            onStage: { model.addToReviewList($0) }
+                            onStage: { model.addToReviewList($0) },
+                            onExplain: { model.explain($0) },
+                            canStepUp: model.breadcrumbs.count > 1
                         )
                     case .treemap:
                         TreemapCanvasView(
@@ -621,13 +648,13 @@ public struct MainWorkspaceView: View {
                 .frame(width: 132, height: 132)
                 .accessibilityHidden(true)
             Text("Startup disk")
-                .font(.caption)
+                .font(.sectrCaption)
                 .foregroundStyle(.secondary)
             if let cap = diskCapacity, let used = diskUsedFraction {
                 Text("\(Int((used * 100).rounded())) % used")
                     .font(.title3.weight(.semibold).monospacedDigit())
                 Text("\(SizeFormatter.string(fromBytes: cap.availableBytes)) free of \(SizeFormatter.string(fromBytes: cap.totalBytes))")
-                    .font(.caption.monospacedDigit())
+                    .font(.sectrCaption.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
         }
@@ -655,7 +682,7 @@ public struct MainWorkspaceView: View {
     }
 
     private func refreshDiskCapacity() {
-        let fresh = VolumeTelemetry.statfsCapacity(path: "/")
+        let fresh = model.demoCapacity ?? VolumeTelemetry.statfsCapacity(path: "/")
         // More than 100 MB newly available: something was cleaned up, so let the orb settle for a moment.
         if let old = diskCapacity, let fresh, fresh.availableBytes > old.availableBytes + 100_000_000 {
             calmUntil = Date().addingTimeInterval(8)
@@ -683,17 +710,18 @@ public struct MainWorkspaceView: View {
                 FileActions.openFullDiskAccessSettings()
             }
             .buttonStyle(.bordered)
-        }
-    }
-
-    /// Launch shows the stored folder summary of the last scan until a new scan finishes.
-    private func summaryBanner(_ meta: SnapshotMetadata) -> some View {
-        toast("clock.arrow.circlepath",
-              "Showing the folder summary of your last scan (\(meta.timestamp.formatted(date: .abbreviated, time: .shortened))). Rescan to see files and add items to the Review List.") {
-            Button(model.rescanTitle) {
-                model.rescan()
+            Button {
+                withAnimation { fdaBannerDismissed = true }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 18, height: 18)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.plain)
+            .help("Dismiss. Click the skipped count in the status bar to see this again.")
+            .accessibilityLabel("Dismiss")
         }
     }
 
@@ -732,50 +760,93 @@ public struct MainWorkspaceView: View {
         }
     }
 
+    @State private var showsScanDetails = false
+
+    /// Only what you act on sits in the pill: how fresh the data is and what was skipped.
+    /// The rest (timings, counts, snapshots) is one click away.
     private var statusPill: some View {
         HStack(spacing: 10) {
             if let meta = model.tree?.metadata {
                 if meta.isSummary {
                     Text("Folder summary from \(meta.timestamp.formatted(.relative(presentation: .named)))")
+                    Button(model.rescanTitle) { model.rescan() }
+                        .buttonStyle(.link)
+                        .disabled(model.isScanning)
+                        .help("Rescan to see files and add items to the Review List.")
                 } else {
-                    Text("Scanned in \(String(format: "%.2fs", meta.scanDurationSeconds))")
-                    Text("•")
-                    Text("\(model.tree?.nodeCount.formatted() ?? "0") entries")
+                    Text("Scanned \(meta.timestamp.formatted(.relative(presentation: .named)))")
                 }
 
                 if meta.inaccessibleCount > 0 {
                     Text("•")
                     let label = meta.fdaGranted ? "system-protected" : "skipped/protected"
-                    Text("\(meta.inaccessibleCount) \(label)")
-                        .foregroundStyle(.orange)
+                    Button {
+                        withAnimation { fdaBannerDismissed = false }
+                    } label: {
+                        Text("\(meta.inaccessibleCount) \(label)")
+                            .foregroundStyle(Color.sectrAttention)
+                    }
+                    .buttonStyle(.plain)
+                    .help(meta.fdaGranted ? "Protected by macOS itself" : "Protected folders were skipped. Click for how to include them.")
                 }
-                if meta.datalessDirCount > 0 || meta.datalessFileCount > 0 {
-                    Text("•")
-                    Text("\(meta.datalessFileCount) cloud files / \(meta.datalessDirCount) cloud dirs")
-                        .foregroundStyle(.cyan)
+
+                Button {
+                    showsScanDetails.toggle()
+                } label: {
+                    Image(systemName: "info.circle")
                 }
-                if meta.localSnapshotCount > 0 {
-                    Text("•")
-                    Text("\(meta.localSnapshotCount) local snapshots")
-                }
-                if let purgeable = model.approximatePurgeableBytes {
-                    Text("•")
-                    Text("Purgeable (approx.): \(SizeFormatter.string(fromBytes: purgeable))")
-                }
+                .buttonStyle(.plain)
+                .help("Scan details")
+                .accessibilityLabel("Scan details")
+                .popover(isPresented: $showsScanDetails, arrowEdge: .top) { scanDetails(meta) }
             } else if let banner = model.statusBanner {
                 Text(banner)
             } else {
                 Text("Ready")
             }
         }
-        .font(.caption.monospacedDigit())
+        .font(.sectrCaption.monospacedDigit())
         .foregroundStyle(.secondary)
         .lineLimit(1)
         .truncationMode(.tail)
         .padding(.horizontal, 14)
         .padding(.vertical, 7)
         .sectrGlass()
-        .accessibilityElement(children: .combine)
+    }
+
+    private func scanDetails(_ meta: SnapshotMetadata) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Scan details").font(.headline)
+            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
+                if !meta.isSummary {
+                    detailRow("Scanned in", String(format: "%.2f s", meta.scanDurationSeconds))
+                    detailRow("Entries", model.tree?.nodeCount.formatted() ?? "0")
+                }
+                detailRow("Taken", meta.timestamp.formatted(date: .abbreviated, time: .shortened))
+                if meta.inaccessibleCount > 0 {
+                    detailRow(meta.fdaGranted ? "System-protected" : "Skipped or protected", "\(meta.inaccessibleCount)")
+                }
+                if meta.datalessDirCount > 0 || meta.datalessFileCount > 0 {
+                    detailRow("In iCloud only", "\(meta.datalessFileCount) files, \(meta.datalessDirCount) folders", color: .sectrCloud)
+                }
+                if meta.localSnapshotCount > 0 {
+                    detailRow("Local snapshots", "\(meta.localSnapshotCount)")
+                }
+                if let purgeable = model.approximatePurgeableBytes {
+                    detailRow("Purgeable (approx.)", SizeFormatter.string(fromBytes: purgeable))
+                }
+            }
+            .font(.callout)
+        }
+        .padding(16)
+        .frame(minWidth: 280)
+    }
+
+    private func detailRow(_ title: String, _ value: String, color: Color = .primary) -> some View {
+        GridRow {
+            Text(title).foregroundStyle(.secondary)
+            Text(value).monospacedDigit().foregroundStyle(color).gridColumnAlignment(.trailing)
+        }
     }
 
     public func pickFolderAndScan() {

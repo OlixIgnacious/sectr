@@ -36,7 +36,7 @@ public struct ReviewListDrawerView: View {
 
             if model.reviewItems.isEmpty {
                 Text("Right-click any file or folder in the chart or sidebar and choose \"Add to Review List\" to review before moving to Trash.")
-                    .font(.caption)
+                    .font(.sectrCaption)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 6)
             } else {
@@ -47,7 +47,7 @@ public struct ReviewListDrawerView: View {
                                 Text(item.name)
                                     .font(.system(size: 12, weight: .medium))
                                 Text(item.displayPath)
-                                    .font(.caption2)
+                                    .font(.sectrCaption)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
                                     .truncationMode(.head)
@@ -59,7 +59,7 @@ public struct ReviewListDrawerView: View {
                                 }
                                 Spacer()
                                 Text(SizeFormatter.string(fromBytes: item.allocatedSize))
-                                    .font(.caption.monospacedDigit())
+                                    .font(.sectrCaption.monospacedDigit())
                                 Button {
                                     FileActions.revealInFinder(path: item.diskPath)
                                 } label: {
@@ -97,7 +97,7 @@ public struct ReviewListDrawerView: View {
                 } icon: {
                     Image(systemName: "info.circle")
                 }
-                .font(.caption2)
+                .font(.sectrCaption)
                 .foregroundStyle(.secondary)
 
                 Spacer()
@@ -147,18 +147,18 @@ public struct TrashConfirmationSheet: View {
                 ForEach(Array(largest)) { item in
                     HStack {
                         Text(item.displayPath)
-                            .font(.caption)
+                            .font(.sectrCaption)
                             .lineLimit(1)
                             .truncationMode(.middle)
                         Spacer()
                         Text(SizeFormatter.string(fromBytes: item.allocatedSize))
-                            .font(.caption.monospacedDigit())
+                            .font(.sectrCaption.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
                 }
                 if items.count > largest.count {
                     Text("and \(items.count - largest.count) more")
-                        .font(.caption)
+                        .font(.sectrCaption)
                         .foregroundStyle(.secondary)
                 }
             }
@@ -168,7 +168,7 @@ public struct TrashConfirmationSheet: View {
             if !cloudItems.isEmpty {
                 Label {
                     Text("\(cloudItems.count) item\(cloudItems.count == 1 ? " is" : "s are") synced to iCloud Drive or a cloud storage provider. Trashing removes \(cloudItems.count == 1 ? "it" : "them") from your other devices too. To free space on this Mac only, use Remove Download in Finder instead.")
-                        .font(.caption)
+                        .font(.sectrCaption)
                 } icon: {
                     Image(systemName: "exclamationmark.icloud.fill")
                         .foregroundStyle(.orange)
@@ -179,7 +179,7 @@ public struct TrashConfirmationSheet: View {
                 Text(snapCount > 0
                     ? "Items go to the Trash and can be put back. Space is freed only after you empty the Trash, and \(snapCount) local snapshot(s) may keep it a while longer."
                     : "Items go to the Trash and can be put back. Space is freed only after you empty the Trash.")
-                    .font(.caption)
+                    .font(.sectrCaption)
                     .foregroundStyle(.secondary)
             } icon: {
                 Image(systemName: "info.circle")

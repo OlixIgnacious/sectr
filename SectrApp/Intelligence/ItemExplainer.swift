@@ -333,6 +333,9 @@ final class ItemExplainer {
 
     /// The answer, and whether to keep it for the session (not when the model may be ready later).
     private func answer(_ facts: ItemFacts) async -> (ItemExplanation, Bool) {
+        guard AppModel.Settings.isOn(AppModel.Settings.Key.appleIntelligence) else {
+            return (.builtIn(facts, hint: nil), false)                 // turned off in Settings
+        }
         #if canImport(FoundationModels)
         if #available(macOS 26, *) {
             switch SystemLanguageModel.default.availability {
@@ -391,6 +394,9 @@ final class ItemExplainer {
             // If the verdict was made stricter, the model's reason no longer fits it.
             let finalReason: String? = verdict == wanted ? reason : {
                 if let protection = facts.protectionReason { return "Sectr protects it: it's \(protection)." }
+                if verdict == .reviewFirst, facts.bloatTier == .caution {
+                    return "It can be downloaded or rebuilt again, but that can take a long time: check what's inside first."
+                }
                 return verdict == .reviewFirst
                     ? "Sectr can't confirm it's rebuilt automatically, so look inside before removing it."
                     : facts.known?.note
