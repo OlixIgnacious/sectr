@@ -10,7 +10,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DERIVED_DATA="${DERIVED_DATA:-/tmp/sectr-derived}"
 EXPORT_DIR="${EXPORT_DIR:-/tmp/sectr-export}"
 APP_PATH="${EXPORT_DIR}/Sectr.app"
-VERSION="${VERSION:-1.0.0}"
+VERSION="${VERSION:-1.1.0}"
 ZIP_PATH="${ZIP_PATH:-/tmp/Sectr-macOS-v${VERSION}.zip}"
 DMG_PATH="${DMG_PATH:-/tmp/Sectr-macOS-v${VERSION}.dmg}"
 

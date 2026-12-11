@@ -17,7 +17,7 @@ BUILD_DIR="${ROOT_DIR}/build"
 # name in /Applications. It lives in build/mas/ so it stays apart from the
 # direct-download build.
 APP_DIR="${BUILD_DIR}/mas/Sectr.app"
-VERSION="${VERSION:-1.0.0}"
+VERSION="${VERSION:-1.1.0}"
 BUILD_NUM="${BUILD_NUM:-4}"
 PKG_PATH="${BUILD_DIR}/Sectr-${VERSION}-MAS.pkg"
 PROFILES_DIR="$HOME/Library/MobileDevice/Provisioning Profiles"
