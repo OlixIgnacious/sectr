@@ -20,6 +20,18 @@ public struct ReviewListDrawerView: View {
                     model.clearReviewList()
                 }
                 .disabled(model.reviewItems.isEmpty)
+                Button {
+                    model.isReviewListExpanded = false
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 11, weight: .bold))
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("Collapse the Review List")
+                .accessibilityLabel("Collapse Review List")
             }
 
             if model.reviewItems.isEmpty {
@@ -101,8 +113,7 @@ public struct ReviewListDrawerView: View {
                 .disabled(model.reviewItems.isEmpty)
             }
         }
-        .padding(12)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .padding(16)
     }
 }
 

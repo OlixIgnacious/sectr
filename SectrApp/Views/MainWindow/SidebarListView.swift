@@ -11,8 +11,6 @@ public struct SidebarListView: View {
     public var body: some View {
         VStack(spacing: 0) {
             if let tree = model.tree, let zoomRoot = model.zoomRoot {
-                breadcrumbBar(tree: tree)
-                Divider()
                 if model.hasStaleChanges(around: zoomRoot) {
                     staleNotice(tree: tree, zoomRoot: zoomRoot)
                     Divider()
@@ -58,29 +56,6 @@ public struct SidebarListView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .background(Color.orange.opacity(0.08))
-    }
-
-    private func breadcrumbBar(tree: FileTree) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                ForEach(Array(model.breadcrumbs.enumerated()), id: \.offset) { idx, ref in
-                    if idx > 0 {
-                        Image(systemName: "chevron.right")
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                    }
-                    Button(tree.name(of: ref)) {
-                        model.drillDown(to: ref)
-                    }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 12, weight: idx == model.breadcrumbs.count - 1 ? .semibold : .regular))
-                    .foregroundStyle(idx == model.breadcrumbs.count - 1 ? .primary : .secondary)
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-        }
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.4))
     }
 
     private func childrenList(tree: FileTree, zoomRoot: NodeRef) -> some View {
@@ -150,6 +125,10 @@ public struct SidebarListView: View {
                     }
                 }
                 .contextMenu {
+                    if node?.isVirtual == false {
+                        Button("What Is This?") { model.explain(ref) }
+                        Divider()
+                    }
                     if node?.isDirectory == true {
                         Button("Zoom In") { model.drillDown(to: ref) }
                     }
@@ -213,6 +192,8 @@ public struct SidebarListView: View {
                         }
                     }
                     .contextMenu {
+                        Button("What Is This?") { model.explain(match.ref) }
+                        Divider()
                         Button("Add to Review List") { model.addToReviewList(match.ref) }
                             .disabled(model.isShowingSummary)
                         Button("Reveal in Finder") {

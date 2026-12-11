@@ -18,6 +18,8 @@ public enum SectrLog {
     public static let devBloat = Logger(subsystem: subsystem, category: "devbloat")
     /// Review List and Trash actions, including blocked items.
     public static let trash = Logger(subsystem: subsystem, category: "trash")
+    /// "What is this?" and the other Apple Intelligence features.
+    public static let intelligence = Logger(subsystem: subsystem, category: "intelligence")
 
     /// Milliseconds elapsed since `start` (a `ContinuousClock` instant).
     public static func elapsedMs(since start: ContinuousClock.Instant) -> Int {

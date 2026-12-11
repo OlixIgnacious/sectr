@@ -12,73 +12,21 @@ public struct MainWorkspaceView: View {
     @State private var diskCapacity: VolumeCapacity?
     /// When free space jumps (something was cleaned up), the orb calms down until this time.
     @State private var calmUntil: Date?
+    /// The item list beside the chart (an inspector column); remembered between launches.
+    @AppStorage("showsItemInspector") private var showsItemInspector = true
+    @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    @State private var explainer = ItemExplainer()
 
     public init(model: AppModel) {
         self.model = model
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
-            #if !APP_STORE
-            if !model.isAppStoreEdition && !model.fdaGranted {
-                fdaBanner
-            }
-            #endif
-            if model.requiresFullRescanAlert {
-                rescanBanner
-            }
-            if model.isShowingSummary, !model.isScanning, let meta = model.tree?.metadata {
-                summaryBanner(meta)
-            }
-            if let msg = model.lastActionMessage {
-                actionFeedbackBanner(msg)
-            }
-
-            switch model.activeTab {
-            case .explorer:
-                HSplitView {
-                    chartArea
-                        .frame(minWidth: 440, maxWidth: .infinity, maxHeight: .infinity)
-
-                    VStack(spacing: 0) {
-                        diskOrbCard
-                        Divider()
-                        SidebarListView(model: model)
-                    }
-                    .frame(minWidth: 300, idealWidth: 340, maxWidth: 460, maxHeight: .infinity)
-                }
-            case .snapshots:
-                SnapshotDiffView(model: model)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            case .devBloat:
-                DevBloatView(model: model)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            case .cloud:
-                if FeatureFlags.cloudAuditEnabled {
-                    CloudSourcesView(model: model)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    HSplitView {
-                        chartArea
-                            .frame(minWidth: 440, maxWidth: .infinity, maxHeight: .infinity)
-
-                        VStack(spacing: 0) {
-                            diskOrbCard
-                            Divider()
-                            SidebarListView(model: model)
-                        }
-                        .frame(minWidth: 300, idealWidth: 340, maxWidth: 460, maxHeight: .infinity)
-                    }
-                }
-            }
-
-            if model.isReviewListExpanded || !model.reviewItems.isEmpty {
-                Divider()
-                ReviewListDrawerView(model: model)
-            }
-
-            Divider()
-            statusFooter
+        NavigationSplitView(columnVisibility: $columnVisibility) {
+            sidebar
+                .navigationSplitViewColumnWidth(min: 210, ideal: 240, max: 320)
+        } detail: {
+            detailColumn
         }
         .navigationTitle("")
         // FSEvents are watched only while this window is open.
@@ -152,34 +100,7 @@ public struct MainWorkspaceView: View {
                 }
             }
 
-            ToolbarItem(placement: .principal) {
-                HStack(spacing: 2) {
-                    ForEach(WorkspaceTab.visibleTabs, id: \.self) { tab in
-                        Button {
-                            model.activeTab = tab
-                        } label: {
-                            Text(tab.rawValue)
-                                .font(.system(size: 12, weight: model.activeTab == tab ? .semibold : .regular))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 5)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 6)
-                                        .fill(model.activeTab == tab ? Color.accentColor.opacity(0.85) : Color.clear)
-                                )
-                                .foregroundStyle(model.activeTab == tab ? .white : .primary)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(2)
-                .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-            }
-
             ToolbarItemGroup(placement: .primaryAction) {
-                TextField("Search files…", text: $model.searchQuery)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 150)
-
                 Button {
                     model.isReviewListExpanded.toggle()
                 } label: {
@@ -190,7 +111,363 @@ public struct MainWorkspaceView: View {
                     }
                 }
                 .help("Show or hide the Review List")
+
+                if showsInspectorColumn {
+                    Button {
+                        withAnimation(.smooth(duration: 0.3)) { showsItemInspector.toggle() }
+                    } label: {
+                        Label(showsItemInspector ? "Hide Item List" : "Show Item List", systemImage: "sidebar.trailing")
+                    }
+                    .help(showsItemInspector ? "Hide the item list" : "Show the item list")
+                }
             }
+        }
+        .searchable(text: $model.searchQuery, placement: .toolbar, prompt: "Search files")
+    }
+
+    private func closeExplanation() {
+        explainer.close()
+        model.explainRequest = nil
+    }
+
+    // MARK: - Layout
+
+    /// The glass sidebar: the startup-disk orb above the sections of the app.
+    private var sidebar: some View {
+        List(selection: tabSelection) {
+            Section {
+                ForEach(WorkspaceTab.visibleTabs, id: \.self) { tab in
+                    sidebarRow(tab)
+                        .tag(tab)
+                }
+            }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            diskOrbCard
+        }
+    }
+
+    @ViewBuilder
+    private func sidebarRow(_ tab: WorkspaceTab) -> some View {
+        let label = Label(tab.rawValue, systemImage: tab.sidebarSymbol)
+        switch tab {
+        case .devBloat where model.totalReclaimableBloatBytes > 0:
+            label.badge(Text(SizeFormatter.string(fromBytes: model.totalReclaimableBloatBytes)))
+        default:
+            label
+        }
+    }
+
+    private var tabSelection: Binding<WorkspaceTab?> {
+        Binding(
+            get: { model.activeTab },
+            set: { if let tab = $0 { model.activeTab = tab } }
+        )
+    }
+
+    /// The tabs that show the chart, and so the item list beside it.
+    private var showsInspectorColumn: Bool {
+        guard model.tree != nil, !model.isScanning else { return false }
+        switch model.activeTab {
+        case .explorer: return true
+        case .cloud: return !FeatureFlags.cloudAuditEnabled
+        case .snapshots, .devBloat: return false
+        }
+    }
+
+    /// Only the toolbar button changes the remembered choice: SwiftUI also writes `false` here when it
+    /// hides the column itself (during a scan, on a tab without a chart), which must not stick.
+    private var inspectorBinding: Binding<Bool> {
+        Binding(
+            get: { showsInspectorColumn && showsItemInspector },
+            set: { _ in }
+        )
+    }
+
+    private var detailColumn: some View {
+        workspaceContent
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Notices, status and the Review List float on glass over the bottom of the content.
+            .safeAreaInset(edge: .bottom, spacing: 0) { bottomDock }
+            .overlay(alignment: .topTrailing) {
+                if explainer.isOpen {
+                    ExplainPanel(
+                        explainer: explainer,
+                        canStage: !model.isShowingSummary,
+                        onStage: { model.addToReviewList($0) },
+                        onReveal: { FileActions.revealInFinder(path: $0) },
+                        onClose: closeExplanation
+                    )
+                    .padding(.top, 52)
+                    .padding(.trailing, 12)
+                    .transition(.scale(scale: 0.94, anchor: .topTrailing).combined(with: .opacity))
+                }
+            }
+            .animation(.smooth(duration: 0.28), value: explainer.isOpen)
+            .animation(.smooth(duration: 0.28), value: explainer.phase)
+            .onChange(of: model.explainRequest) { _, request in
+                guard let request, let tree = model.tree else { return }
+                explainer.explain(ItemFacts.gather(request.ref, tree: tree, model: model))
+            }
+            // A new scan replaces the tree the answer was about.
+            .onChange(of: model.tree?.arenaID) { closeExplanation() }
+            .inspector(isPresented: inspectorBinding) {
+                SidebarListView(model: model)
+                    .inspectorColumnWidth(min: 270, ideal: 340, max: 480)
+            }
+    }
+
+    @ViewBuilder
+    private var workspaceContent: some View {
+        switch model.activeTab {
+        case .explorer:
+            chartArea
+        case .snapshots:
+            SnapshotDiffView(model: model)
+        case .devBloat:
+            DevBloatView(model: model)
+        case .cloud:
+            if FeatureFlags.cloudAuditEnabled {
+                CloudSourcesView(model: model)
+            } else {
+                chartArea
+            }
+        }
+    }
+
+    // MARK: - Bottom dock (glass)
+
+    @Namespace private var dockGlass
+
+    private var bottomDock: some View {
+        // One container so the Review capsule and panel morph into each other;
+        // spacing 0 keeps the separate notices from melting together.
+        SectrGlassContainer(spacing: 0) {
+            VStack(spacing: 8) {
+                toasts
+
+                if model.isReviewListExpanded {
+                    HStack {
+                        Spacer(minLength: 0)
+                        reviewPanel
+                    }
+                }
+
+                HStack(alignment: .bottom, spacing: 10) {
+                    statusPill
+                    Spacer(minLength: 10)
+                    if !model.isReviewListExpanded && !model.reviewItems.isEmpty {
+                        reviewCapsule
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 6)
+        .padding(.bottom, 10)
+        .animation(.smooth(duration: 0.32), value: model.isReviewListExpanded)
+        .animation(.smooth(duration: 0.32), value: model.reviewItems.count)
+        .animation(.smooth(duration: 0.32), value: model.lastActionMessage)
+        .animation(.smooth(duration: 0.32), value: model.requiresFullRescanAlert)
+        .animation(.smooth(duration: 0.32), value: model.isShowingSummary)
+        // Action messages fade on their own; a Trash action keeps its Undo around longer.
+        .task(id: model.lastActionMessage) {
+            guard let message = model.lastActionMessage else { return }
+            let hold: Duration = model.lastTrashedItems.isEmpty ? .seconds(8) : .seconds(20)
+            try? await Task.sleep(for: hold)
+            if !Task.isCancelled, model.lastActionMessage == message {
+                model.lastActionMessage = nil
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var toasts: some View {
+        #if !APP_STORE
+        if !model.isAppStoreEdition && !model.fdaGranted {
+            fdaBanner
+        }
+        #endif
+        if model.requiresFullRescanAlert {
+            rescanBanner
+        }
+        if model.isShowingSummary, !model.isScanning, let meta = model.tree?.metadata {
+            summaryBanner(meta)
+        }
+        if let msg = model.lastActionMessage {
+            actionFeedbackBanner(msg)
+        }
+    }
+
+    /// One floating glass notice. `tint` marks warnings; plain notices stay untinted.
+    private func toast<Actions: View>(
+        _ symbol: String,
+        _ text: String,
+        tint: Color? = nil,
+        @ViewBuilder actions: () -> Actions
+    ) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(tint ?? .secondary)
+            Text(text)
+                .font(.callout)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            actions()
+                .controlSize(.small)
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 10)
+        .padding(.vertical, 9)
+        .frame(maxWidth: 720)
+        .sectrGlass(tint: tint?.opacity(0.18), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+
+    private var reviewCapsule: some View {
+        HStack(spacing: 12) {
+            Button {
+                model.isReviewListExpanded = true
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "tray.full.fill")
+                        .foregroundStyle(.tint)
+                    Text("\(model.reviewItems.count) item\(model.reviewItems.count == 1 ? "" : "s")")
+                        .fontWeight(.semibold)
+                    Text(SizeFormatter.string(fromBytes: model.reviewTotalBytes))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Show the Review List")
+
+            Divider()
+                .frame(height: 16)
+
+            Button(role: .destructive) {
+                model.requestMoveToTrash()
+            } label: {
+                Label("Move to Trash…", systemImage: "trash")
+                    .foregroundStyle(.red)
+            }
+            .buttonStyle(.plain)
+            .help("Review and confirm before anything is moved")
+        }
+        .font(.callout)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 9)
+        .sectrGlass(interactive: true)
+        .sectrGlassID("review", in: dockGlass)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Review List")
+    }
+
+    private var reviewPanel: some View {
+        ReviewListDrawerView(model: model)
+            .frame(maxWidth: 680)
+            .sectrGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .sectrGlassID("review", in: dockGlass)
+            .transition(.scale(scale: 0.92, anchor: .bottomTrailing).combined(with: .opacity))
+    }
+
+    // MARK: - Chart controls (glass)
+
+    private var chartControls: some View {
+        HStack(alignment: .top, spacing: 10) {
+            breadcrumbPill
+            Spacer(minLength: 10)
+            HStack(spacing: 8) {
+                Picker("View", selection: $model.chartMode) {
+                    ForEach(ChartViewMode.allCases, id: \.self) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+
+                Picker("Color", selection: $model.colorMode) {
+                    ForEach(ChartColorMode.allCases, id: \.self) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+
+                Toggle("Logical", isOn: $model.showLogicalSizes)
+                    .toggleStyle(.button)
+                    .help("Toggle physical allocated blocks vs logical apparent file sizes")
+            }
+            .controlSize(.small)
+            .padding(5)
+            .sectrGlass()
+        }
+    }
+
+    /// Where you are in the tree: Up, then the last three levels (earlier ones in a menu).
+    @ViewBuilder
+    private var breadcrumbPill: some View {
+        if let tree = model.tree, !model.breadcrumbs.isEmpty {
+            let crumbs = model.breadcrumbs
+            let shown = Array(crumbs.suffix(3))
+            HStack(spacing: 6) {
+                if crumbs.count > 1 {
+                    Button {
+                        model.stepUp()
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 12, weight: .semibold))
+                            .frame(width: 18, height: 18)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Up one level (Esc)")
+                    .accessibilityLabel("Up one level")
+                }
+                if crumbs.count > shown.count {
+                    Menu {
+                        ForEach(Array(crumbs.dropLast(shown.count).enumerated()), id: \.offset) { _, ref in
+                            Button(tree.name(of: ref)) { model.drillDown(to: ref) }
+                        }
+                    } label: {
+                        Text("…")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                ForEach(Array(shown.enumerated()), id: \.offset) { idx, ref in
+                    if idx > 0 {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    let isLast = idx == shown.count - 1
+                    Button(tree.name(of: ref)) {
+                        model.drillDown(to: ref)
+                    }
+                    .buttonStyle(.plain)
+                    .fontWeight(isLast ? .semibold : .regular)
+                    .foregroundStyle(isLast ? .primary : .secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: 170, alignment: .leading)
+                    .fixedSize(horizontal: shown.count == 1, vertical: false)
+                }
+            }
+            .font(.system(size: 12))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .sectrGlass(interactive: true)
+            .animation(.smooth(duration: 0.25), value: crumbs.count)
         }
     }
 
@@ -238,49 +515,7 @@ public struct MainWorkspaceView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let tree = model.tree, let zoomRoot = model.zoomRoot {
-            VStack(spacing: 0) {
-                HStack(spacing: 10) {
-                    Picker("View", selection: $model.chartMode) {
-                        ForEach(ChartViewMode.allCases, id: \.self) { mode in
-                            Text(mode.rawValue).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
-
-                    Picker("Color", selection: $model.colorMode) {
-                        ForEach(ChartColorMode.allCases, id: \.self) { mode in
-                            Text(mode.rawValue).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
-
-                    Spacer()
-
-                    if model.breadcrumbs.count > 1 {
-                        Button {
-                            model.stepUp()
-                        } label: {
-                            Label("Up", systemImage: "arrow.up.left")
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                    }
-
-                    Toggle("Logical", isOn: $model.showLogicalSizes)
-                        .toggleStyle(.button)
-                        .controlSize(.small)
-                        .help("Toggle physical allocated blocks vs logical apparent file sizes")
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(Color(nsColor: .controlBackgroundColor).opacity(0.35))
-
-                Divider()
-
+            ZStack(alignment: .top) {
                 Group {
                     switch model.chartMode {
                     case .orbs:
@@ -292,7 +527,8 @@ public struct MainWorkspaceView: View {
                             onSelect: { model.selectedRef = $0 },
                             onDrillDown: { model.drillDown(to: $0) },
                             onStepUp: { model.stepUp() },
-                            onStage: { model.addToReviewList($0) }
+                            onStage: { model.addToReviewList($0) },
+                            onExplain: { model.explain($0) }
                         )
                     case .sunburst:
                         SunburstCanvasView(
@@ -317,7 +553,12 @@ public struct MainWorkspaceView: View {
                         )
                     }
                 }
-                .padding(12)
+                // Room for the floating controls; the chart itself stays plain content.
+                .padding(EdgeInsets(top: 50, leading: 12, bottom: 8, trailing: 12))
+
+                chartControls
+                    .padding(.horizontal, 12)
+                    .padding(.top, 10)
             }
         } else {
             VStack(spacing: 14) {
@@ -373,27 +614,26 @@ public struct MainWorkspaceView: View {
 
     // MARK: - Orb
 
-    /// The orb beside the results: how full the startup disk is, live.
+    /// The orb at the top of the sidebar: how full the startup disk is, live.
     private var diskOrbCard: some View {
-        HStack(spacing: 14) {
+        VStack(spacing: 4) {
             DotOrbView(mood: orbMood, level: diskUsedFraction)
-                .frame(width: 112, height: 112)
+                .frame(width: 132, height: 132)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Startup disk")
-                    .font(.headline)
-                if let cap = diskCapacity, let used = diskUsedFraction {
-                    Text("\(Int((used * 100).rounded())) % used")
-                        .font(.title3.weight(.semibold).monospacedDigit())
-                    Text("\(SizeFormatter.string(fromBytes: cap.availableBytes)) available of \(SizeFormatter.string(fromBytes: cap.totalBytes))")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
+            Text("Startup disk")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if let cap = diskCapacity, let used = diskUsedFraction {
+                Text("\(Int((used * 100).rounded())) % used")
+                    .font(.title3.weight(.semibold).monospacedDigit())
+                Text("\(SizeFormatter.string(fromBytes: cap.availableBytes)) free of \(SizeFormatter.string(fromBytes: cap.totalBytes))")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
             }
-            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity)
+        .padding(.top, 4)
+        .padding(.bottom, 12)
         .accessibilityElement(children: .combine)
     }
 
@@ -436,88 +676,64 @@ public struct MainWorkspaceView: View {
     }
 
     private var fdaBanner: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "exclamationmark.shield.fill")
-                .foregroundStyle(.orange)
-            Text("Full Disk Access is not enabled. Protected user folders (Desktop, Documents, Downloads, Containers, Mail, Photos) are skipped to avoid system prompts.")
-                .font(.caption)
-            Spacer()
+        toast("exclamationmark.shield.fill",
+              "Full Disk Access is off, so protected folders (Desktop, Documents, Downloads, Containers, Mail, Photos) are skipped.",
+              tint: .orange) {
             Button("Grant Full Disk Access") {
                 FileActions.openFullDiskAccessSettings()
             }
             .buttonStyle(.bordered)
-            .controlSize(.small)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(Color.orange.opacity(0.12))
     }
 
     /// Launch shows the stored folder summary of the last scan until a new scan finishes.
     private func summaryBanner(_ meta: SnapshotMetadata) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: "clock.arrow.circlepath")
-                .foregroundStyle(.blue)
-            Text("Showing the folder summary of your last scan (\(meta.timestamp.formatted(date: .abbreviated, time: .shortened))). Rescan to see files and add items to the Review List.")
-                .font(.caption)
-            Spacer()
+        toast("clock.arrow.circlepath",
+              "Showing the folder summary of your last scan (\(meta.timestamp.formatted(date: .abbreviated, time: .shortened))). Rescan to see files and add items to the Review List.") {
             Button(model.rescanTitle) {
                 model.rescan()
             }
             .buttonStyle(.bordered)
-            .controlSize(.small)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(Color.blue.opacity(0.10))
     }
 
     private var rescanBanner: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "arrow.triangle.2.circlepath")
-                .foregroundStyle(.blue)
-            Text("Some file changes couldn't be tracked while Sectr was away. Rescan to make sure the totals are exact.")
-                .font(.caption)
-            Spacer()
+        toast("arrow.triangle.2.circlepath",
+              "Some file changes couldn't be tracked while Sectr was away. Rescan to make sure the totals are exact.",
+              tint: .blue) {
             Button(model.rescanTitle) {
                 model.rescan()
             }
             .buttonStyle(.bordered)
-            .controlSize(.small)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(Color.blue.opacity(0.10))
     }
 
     private func actionFeedbackBanner(_ message: String) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "info.circle.fill")
-                .foregroundStyle(.secondary)
-            Text(message)
-                .font(.caption)
-            Spacer()
+        toast("info.circle.fill", message) {
             if !model.lastTrashedItems.isEmpty {
                 Button("Undo") {
                     model.undoLastTrash()
                 }
                 .buttonStyle(.bordered)
-                .controlSize(.small)
                 .help("Put the items back where they were")
             }
-            Button("Dismiss") {
+            Button {
                 model.lastActionMessage = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 18, height: 18)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .font(.caption)
+            .help("Dismiss")
+            .accessibilityLabel("Dismiss")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(Color.secondary.opacity(0.12))
     }
 
-    private var statusFooter: some View {
-        HStack(spacing: 14) {
+    private var statusPill: some View {
+        HStack(spacing: 10) {
             if let meta = model.tree?.metadata {
                 if meta.isSummary {
                     Text("Folder summary from \(meta.timestamp.formatted(.relative(presentation: .named)))")
@@ -551,12 +767,15 @@ public struct MainWorkspaceView: View {
             } else {
                 Text("Ready")
             }
-            Spacer()
         }
-        .font(.caption2.monospacedDigit())
+        .font(.caption.monospacedDigit())
         .foregroundStyle(.secondary)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 5)
+        .lineLimit(1)
+        .truncationMode(.tail)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
+        .sectrGlass()
+        .accessibilityElement(children: .combine)
     }
 
     public func pickFolderAndScan() {
@@ -624,6 +843,17 @@ struct AccessExplainerSheet: View {
             Text(text)
                 .font(.callout)
                 .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+private extension WorkspaceTab {
+    var sidebarSymbol: String {
+        switch self {
+        case .explorer: "internaldrive"
+        case .snapshots: "chart.line.uptrend.xyaxis"
+        case .devBloat: "hammer"
+        case .cloud: "icloud"
         }
     }
 }

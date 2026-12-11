@@ -19,6 +19,11 @@ struct OrbExplorerItem: Equatable {
     let isVirtual: Bool
     /// Linear RGB for the renderer, and the same colour for the list swatch.
     let color: SIMD3<Float>
+    /// For the hover card: items inside (a folder) or gathered ("N more"), last change, and flags.
+    var itemCount: Int = 0
+    var modified: Date? = nil
+    var isCloud = false
+    var isDevBloat = false
 }
 
 /// The folder being explored and its biggest children (the rest gathered into one "N more" item).
@@ -55,13 +60,17 @@ struct OrbExplorerFolder: Equatable {
                 color = linearRGB(palette[index % palette.count])
             }
             return OrbExplorerItem(key: .node(kid.ref), ref: kid.ref, name: tree.name(of: kid.ref), size: kid.size, share: share,
-                                   isDirectory: node?.isDirectory ?? false, isVirtual: node?.isVirtual ?? false, color: color)
+                                   isDirectory: node?.isDirectory ?? false, isVirtual: node?.isVirtual ?? false, color: color,
+                                   itemCount: Int(node?.descendantCount ?? 0),
+                                   modified: (node?.modTime ?? 0) > 0 ? Date(timeIntervalSince1970: TimeInterval(node?.modTime ?? 0)) : nil,
+                                   isCloud: node.map { $0.isDataless || $0.isDatalessDir } ?? false,
+                                   isDevBloat: node?.isDevBloat ?? false)
         }
         if shown.count < kids.count {
             let rest = kids.dropFirst(shown.count)
             let size = rest.reduce(UInt64(0)) { $0 &+ $1.size }
             items.append(OrbExplorerItem(key: .others, ref: nil, name: "\(rest.count) more", size: size, share: Double(size) / total,
-                                         isDirectory: false, isVirtual: true, color: linearRGB(othersColor)))
+                                         isDirectory: false, isVirtual: true, color: linearRGB(othersColor), itemCount: rest.count))
         }
         return OrbExplorerFolder(ref: zoomRoot, name: tree.name(of: zoomRoot), size: sizeOf(zoomRoot), children: items,
                                  isSummary: tree.metadata.isSummary)
@@ -97,6 +106,7 @@ struct OrbExplorerView: View {
     let onDrillDown: (NodeRef) -> Void
     let onStepUp: () -> Void
     let onStage: (NodeRef) -> Void
+    var onExplain: (NodeRef) -> Void = { _ in }
 
     var body: some View {
         let folder = OrbExplorerFolder.build(tree: tree, zoomRoot: zoomRoot, colorMode: colorMode, showLogicalSizes: showLogicalSizes)
@@ -109,6 +119,7 @@ struct OrbExplorerView: View {
                 },
                 stepUp: onStepUp,
                 stage: onStage,
+                explain: onExplain,
                 reveal: { FileActions.revealInFinder(path: tree.fullDiskPath(for: $0)) },
                 copyPath: { FileActions.copyToPasteboard(tree.displayPath(for: $0)) }
             )
@@ -131,8 +142,86 @@ struct OrbExplorerActions {
     let open: (OrbExplorerItem) -> Void
     let stepUp: () -> Void
     let stage: (NodeRef) -> Void
+    let explain: (NodeRef) -> Void
     let reveal: (NodeRef) -> Void
     let copyPath: (NodeRef) -> Void
+}
+
+// MARK: - Hover card
+
+/// The glass card that follows the pointer over an orb or a sector: what it is, how big, how recent.
+struct OrbHoverCard: View {
+    let item: OrbExplorerItem
+    let isSummary: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 7) {
+                Circle()
+                    .fill(Color(.sRGBLinear, red: Double(item.color.x), green: Double(item.color.y), blue: Double(item.color.z)))
+                    .frame(width: 9, height: 9)
+                Text(item.name)
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Text("\(SizeFormatter.string(fromBytes: item.size)) · \(percent) of this folder")
+                .font(.callout.monospacedDigit())
+            if let details {
+                Text(details)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if item.isCloud || item.isDevBloat {
+                HStack(spacing: 10) {
+                    if item.isCloud { Label("In iCloud", systemImage: "icloud") }
+                    if item.isDevBloat { Label("Dev & AI Bloat", systemImage: "hammer") }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            if let hint {
+                Text(hint)
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .padding(.top, 1)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .frame(maxWidth: 300, alignment: .leading)
+        .fixedSize()
+        .sectrGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(1)
+    }
+
+    private var percent: String {
+        item.share < 0.01 ? "< 1 %" : "\(Int((item.share * 100).rounded())) %"
+    }
+
+    private var details: String? {
+        if item.key == .others {
+            return "\(item.itemCount.formatted()) smaller items, listed beside the chart"
+        }
+        var parts: [String] = [item.isDirectory ? "Folder" : "File"]
+        if item.isDirectory && item.itemCount > 0 {
+            parts.append("\(item.itemCount.formatted()) item\(item.itemCount == 1 ? "" : "s")")
+        }
+        if let modified = item.modified {
+            parts.append("changed \(modified.formatted(.relative(presentation: .named)))")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private var hint: String? {
+        guard item.key != .others else { return nil }
+        return item.isDirectory ? "Click to open · Right-click: What Is This?" : "Right-click: What Is This?"
+    }
+}
+
+/// Hosts the hover card above the orbs without ever taking the mouse.
+private final class PassthroughHostingView<Content: View>: NSHostingView<Content> {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 private struct OrbExplorerRepresentable: NSViewRepresentable {
@@ -226,6 +315,11 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
     private var isOnScreen = false
     private let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     private var trackingArea: NSTrackingArea?
+    /// The glass hover card, its target, and the pending show (it waits a moment so passing over orbs stays quiet).
+    private var card: PassthroughHostingView<AnyView>?
+    private var cardIndex = -1
+    private var cardShowTask: Task<Void, Never>?
+    private var lastPointer = NSPoint.zero
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -298,6 +392,7 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
             layOut(keeping: fresh)
         }
         hot = -1
+        hideCard()
         rebuildLabels()
         wake()
     }
@@ -540,19 +635,140 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
     }
 
     override func mouseMoved(with event: NSEvent) {
-        let index = hit(convert(event.locationInWindow, from: nil)) ?? -1
+        let point = convert(event.locationInWindow, from: nil)
+        lastPointer = point
+        let index = hit(point) ?? -1
         if index != hot { hot = index; wake() }
         let item = item(at: index)
         (item?.isDirectory == true || (item != nil && item?.ref != nil) ? NSCursor.pointingHand : NSCursor.arrow).set()
+        updateCard()
     }
 
     override func mouseExited(with event: NSEvent) {
         if hot != -1 { hot = -1; wake() }
         NSCursor.arrow.set()
+        hideCard()
     }
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
+        hideCard()
+    }
+
+    // MARK: Hover card
+
+    /// Shows the card for the orb under the pointer (after a short pause), swaps it when the pointer
+    /// moves to another orb, and keeps it beside the pointer.
+    private func updateCard() {
+        guard hot >= 0, let item = item(at: hot) else { hideCard(); return }
+        if cardIndex == hot, let card, card.alphaValue > 0 {
+            positionCard()
+            return
+        }
+        if card?.alphaValue ?? 0 > 0 {
+            // Already showing another orb's card: swap straight away.
+            fillCard(with: item, index: hot)
+            return
+        }
+        guard cardShowTask == nil || cardIndex != hot else { return }
+        cardShowTask?.cancel()
+        cardIndex = hot
+        let index = hot
+        cardShowTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard let self, !Task.isCancelled, self.hot == index, let item = self.item(at: index) else { return }
+            self.cardShowTask = nil
+            self.fillCard(with: item, index: index)
+            self.fadeCard(to: 1)
+        }
+    }
+
+    private func fillCard(with item: OrbExplorerItem, index: Int) {
+        let view = AnyView(OrbHoverCard(item: item, isSummary: folder?.isSummary ?? false))
+        if let card {
+            card.rootView = view
+        } else {
+            let host = PassthroughHostingView(rootView: view)
+            host.sizingOptions = [.intrinsicContentSize]
+            host.alphaValue = 0
+            host.setAccessibilityElement(false)
+            addSubview(host)
+            card = host
+        }
+        cardIndex = index
+        positionCard()
+    }
+
+    /// Beside the hovered orb, on whichever side covers the least of the other orbs and labels, so the orb
+    /// itself stays in view. Over a sector of the big orb, it sits beside the pointer instead.
+    private func positionCard() {
+        guard let card else { return }
+        card.layoutSubtreeIfNeeded()
+        let size = card.intrinsicContentSize
+        let view = bounds.insetBy(dx: 8, dy: 8)
+        func clamped(_ origin: CGPoint) -> CGRect {
+            let x = min(max(origin.x, view.minX), max(view.minX, view.maxX - size.width))
+            let y = min(max(origin.y, view.minY), max(view.minY, view.maxY - size.height))
+            return CGRect(origin: CGPoint(x: x, y: y), size: size).integral
+        }
+
+        let hovered = children.first { $0.index == cardIndex && $0.role == .child && $0.delay <= 0 }
+        guard let orb = hovered, hypot(Float(lastPointer.x) - orb.x, Float(lastPointer.y) - orb.y) < orb.r * 1.05 else {
+            // A sector of the big orb: below and to the right of the pointer, flipped to stay in view.
+            let gap: CGFloat = 18
+            var x = lastPointer.x + gap, y = lastPointer.y + gap
+            if x + size.width > view.maxX { x = lastPointer.x - gap - size.width }
+            if y + size.height > view.maxY { y = lastPointer.y - gap - size.height }
+            card.frame = clamped(CGPoint(x: x, y: y))
+            return
+        }
+
+        let c = CGPoint(x: CGFloat(orb.x), y: CGFloat(orb.y)), r = CGFloat(orb.r), gap: CGFloat = 12
+        let candidates = [
+            CGPoint(x: c.x + r + gap, y: c.y - size.height / 2),                 // right
+            CGPoint(x: c.x - r - gap - size.width, y: c.y - size.height / 2),    // left
+            CGPoint(x: c.x - size.width / 2, y: c.y + r + gap),                  // below
+            CGPoint(x: c.x - size.width / 2, y: c.y - r - gap - size.height),    // above
+        ].map(clamped)
+
+        // What the card should not cover: the other orbs (their bounding squares) and every label.
+        var obstacles: [CGRect] = []
+        for other in ([parent].compactMap { $0 } + children) where other !== orb && other.delay <= 0 && other.alpha > 0.3 {
+            let rr = CGFloat(other.r) * 0.85
+            obstacles.append(CGRect(x: CGFloat(other.x) - rr, y: CGFloat(other.y) - rr, width: rr * 2, height: rr * 2))
+        }
+        for other in ([parent].compactMap { $0 } + children) where other.delay <= 0 { obstacles.append(other.label.frame) }
+        let own = CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)
+
+        func cost(_ frame: CGRect) -> CGFloat {
+            var total = obstacles.reduce(CGFloat(0)) { sum, rect in
+                let overlap = frame.intersection(rect)
+                return overlap.isNull ? sum : sum + overlap.width * overlap.height
+            }
+            let onOrb = frame.intersection(own)
+            if !onOrb.isNull { total += onOrb.width * onOrb.height * 4 }   // never hide the orb being described
+            return total
+        }
+        card.frame = candidates.min { cost($0) < cost($1) } ?? candidates[0]
+    }
+
+    private func hideCard() {
+        cardShowTask?.cancel()
+        cardShowTask = nil
+        cardIndex = -1
+        if let card, card.alphaValue > 0 { fadeCard(to: 0) }
+    }
+
+    private func fadeCard(to alpha: CGFloat) {
+        guard let card else { return }
+        if reduceMotion {
+            card.alphaValue = alpha
+            return
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = alpha > 0 ? 0.18 : 0.12
+            card.animator().alphaValue = alpha
+        }
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -564,8 +780,13 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
+        hideCard()
         guard let item = item(at: hit(convert(event.locationInWindow, from: nil))), let ref = item.ref, let actions else { return nil }
         let menu = NSMenu()
+        if !item.isVirtual {
+            menu.addItem(ClosureMenuItem("What Is This?") { actions.explain(ref) })
+            menu.addItem(.separator())
+        }
         if item.isDirectory { menu.addItem(ClosureMenuItem("Zoom In") { actions.open(item) }) }
         if !item.isVirtual {
             let stage = ClosureMenuItem("Add to Review List") { actions.stage(ref) }
