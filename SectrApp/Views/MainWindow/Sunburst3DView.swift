@@ -130,17 +130,9 @@ struct Sunburst3DView: View {
         .accessibilityHidden(true)
     }
 
-    /// The colour the wedge is drawn in: By Folder uses the per-folder palette of the 3D rings
-    /// (`Cake.build`), not the flat chart's colour.
-    private func swatch(_ wedge: SunburstWedge, in layout: SunburstLayout) -> Color {
-        guard layout.key.colorMode == .folders else { return wedge.fillColor }
-        let ring = layout.rings.first ?? []
-        let family = ring.firstIndex { $0.id == wedge.id } ?? 0
-        let sibling = ring.prefix(family).filter { $0.endAngle - $0.startAngle >= 0.014 }.count
-        let palette = OrbExplorerFolder.palette
-        let c = OrbExplorerFolder.linearRGB(palette[family % palette.count]) * (sibling % 2 == 0 ? 1 : 0.88)
-        return Color(.sRGBLinear, red: Double(c.x), green: Double(c.y), blue: Double(c.z))
-    }
+    /// The colour the wedge is drawn in: the shared palette's color for it (the same one the flat charts and
+    /// the list use), so the legend and hover card match what is on screen.
+    private func swatch(_ wedge: SunburstWedge, in layout: SunburstLayout) -> Color { wedge.fillColor }
 
     private func hoverCard(_ wedge: SunburstWedge, total: UInt64) -> some View {
         let share = Double(wedge.size) / Double(max(1, total))
@@ -286,20 +278,8 @@ private enum Cake {
         // The hub.
         block(ri: 0, ro: hubRadius, a0: 0, a1: 2 * .pi, h: hubHeight, c: SIMD4(0.11, 0.14, 0.22, 1), id: -1, walls: false)
 
-        // Tonal is grey by design in 2D; in 3D it takes the Orbs palette instead: each top-level folder
-        // its own hue, everything inside it the same hue a little deeper per ring.
-        let firstRing = layout.rings.first ?? []
-        func tonal(_ wedge: SunburstWedge, depth: Int, sibling: Int) -> SIMD4<Float> {
-            let mid = (wedge.startAngle + wedge.endAngle) / 2
-            let family = firstRing.firstIndex { mid >= $0.startAngle && mid <= $0.endAngle } ?? 0
-            let base = OrbExplorerFolder.linearRGB(OrbExplorerFolder.palette[family % OrbExplorerFolder.palette.count])
-            let shade = Float(1.0 - Double(depth) * 0.13) * (sibling % 2 == 0 ? 1 : 0.88)
-            return SIMD4(base * shade, 1)
-        }
-
         for (depth, ring) in layout.rings.enumerated() where depth < SunburstLayout.maxRings {
             let ri = inner(depth), ro = outer(depth)
-            var sibling = 0
             for wedge in ring {
                 // Slivers under ~0.8° read as noise in 3D; their space shows as a gap.
                 guard wedge.endAngle - wedge.startAngle >= 0.014 else { continue }
@@ -309,8 +289,7 @@ private enum Cake {
                 guard a1 > a0 else { continue }
                 let id = Float(wedges.count)
                 wedges.append(wedge)
-                let fill = layout.key.colorMode == .folders ? tonal(wedge, depth: depth, sibling: sibling) : color(wedge.fillColor)
-                sibling += 1
+                let fill = color(wedge.fillColor)
                 colors.append(SIMD3(fill.x, fill.y, fill.z))
                 block(ri: ri, ro: ro, a0: a0, a1: a1, h: height(depth: depth, share: wedge.shareOfParent), c: fill, id: id)
             }

@@ -278,7 +278,8 @@ private struct TreemapAnimatedCanvas: View, @MainActor Animatable {
                         let textAlpha = (tileP - 0.5) * 2.0
                         let text = Text("\(item.name)\n\(SizeFormatter.string(fromBytes: item.size))")
                             .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.94 * textAlpha))
+                            // Calm fills are light: dark text where it has more contrast than white.
+                            .foregroundStyle((item.prefersDarkText ? Color.black.opacity(0.82) : Color.white.opacity(0.94)).opacity(textAlpha))
                         context.draw(
                             text,
                             in: scaledRect.insetBy(dx: 5, dy: 4)

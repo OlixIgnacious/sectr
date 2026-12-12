@@ -100,7 +100,7 @@ public struct SidebarListView: View {
         let swatch = ChartPalette.color(
             depth: colorKey.depthBelowTopLevel(of: ref),
             siblingIndex: idx,
-            angleFraction: colorKey.hueFraction(of: ref),
+            folderSwatch: colorKey.swatch(of: ref),
             mode: model.colorMode,
             flags: node?.flags ?? [],
             modTime: node?.modTime ?? 0,

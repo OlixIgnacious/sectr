@@ -35,8 +35,7 @@ struct OrbExplorerFolder: Equatable {
     let isSummary: Bool
 
     static let maxChildren = 8
-    /// Distinct hues of similar lightness so the sectors can be told apart; grey for "N more".
-    static let palette: [UInt32] = [0x2F6FE0, 0x1DAFC9, 0x7A5AF8, 0x22A77A, 0xE0952B, 0xD9539A, 0x5B8DEF, 0x0E9BD8]
+    /// Grey for "N more"; every other color comes from `FolderPalette` via `FolderColorKey`.
     static let othersColor: UInt32 = 0x9AA3B5
 
     @MainActor
@@ -55,11 +54,12 @@ struct OrbExplorerFolder: Equatable {
             let color: SIMD3<Float>
             switch colorMode {
             case .age, .status:      // these modes carry meaning: use the charts' own colours
-                color = linearRGB(ChartPalette.color(depth: 0, siblingIndex: index, angleFraction: 0, mode: colorMode,
+                color = linearRGB(ChartPalette.color(depth: 0, siblingIndex: index, mode: colorMode,
                                                      flags: node?.flags ?? [], modTime: node?.modTime ?? 0, isOther: false))
             case .folders:
-                // The slot comes from the item's place in the whole scan, so it keeps its color at any zoom.
-                color = linearRGB(palette[colorKey.paletteIndex(of: kid.ref) % palette.count])
+                // The shared calm palette, from the item's place in the whole scan, so it keeps its color at any zoom.
+                let swatch = colorKey.swatch(of: kid.ref).linear
+                color = SIMD3(Float(swatch.red), Float(swatch.green), Float(swatch.blue))
             }
             return OrbExplorerItem(key: .node(kid.ref), ref: kid.ref, name: tree.name(of: kid.ref), size: kid.size, share: share,
                                    isDirectory: node?.isDirectory ?? false, isVirtual: node?.isVirtual ?? false, color: color,

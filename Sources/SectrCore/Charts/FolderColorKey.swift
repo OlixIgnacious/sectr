@@ -1,6 +1,6 @@
 import Foundation
 
-/// Where an item sits in the whole scan, as a number a chart can turn into a color. It depends only on
+/// Where an item sits in the whole scan, as the information a chart needs to color it. It depends only on
 /// the tree (which top-level folder an item is under, and its rank among its siblings), never on what
 /// the chart is zoomed into, so an item keeps its color when you open the folder above it or step back.
 ///
@@ -49,33 +49,23 @@ public final class FolderColorKey {
         return positions[ref] ?? (0, 1)
     }
 
-    /// 0..<1 around the color wheel. A top-level folder takes an even slice by rank; everything inside it
-    /// stays near that hue, nudged by its rank among its siblings (a little less at each level down).
-    public func hueFraction(of ref: NodeRef) -> Double {
+    /// The calm "By Folder" color of an item: the top-level folder's palette slot, stepped down in lightness
+    /// by depth, with a small hue and lightness nudge from its rank among its siblings so neighbours differ.
+    /// It depends only on the tree, so an item keeps its color at any zoom.
+    public func swatch(of ref: NodeRef) -> FolderSwatch {
         let path = chain(of: ref)
-        guard path.count > 1 else { return 0 }
+        guard path.count > 1 else { return FolderPalette.swatch(topRank: FolderPalette.hues.count, depth: 0) }
         let top = position(of: path[1])
-        var hue = (Double(top.rank) + 0.5) / Double(max(1, top.count))
-        // The nudge stays inside the folder's own slice of the wheel (with a floor so siblings still differ),
-        // so an item never takes on a neighbouring top-level folder's color.
-        let amplitude = max(0.04, min(0.2, 0.8 / Double(max(1, top.count))))
+        var hueNudge = 0.0, lightnessNudge = 0.0
         for level in 2 ..< max(2, path.count) {
             let p = position(of: path[level])
-            let spread = (Double(p.rank) + 0.5) / Double(max(1, p.count)) - 0.5
-            hue += spread * amplitude * pow(0.75, Double(level - 2))
+            let spread = (Double(p.rank) + 0.5) / Double(max(1, p.count)) - 0.5      // -0.5 ... 0.5
+            let fade = pow(0.75, Double(level - 2))
+            hueNudge += spread * 40 * fade                                             // stays well inside one hue slice
+            lightnessNudge += (p.rank % 2 == 0 ? 0.035 : -0.035) * fade
         }
-        hue = hue.truncatingRemainder(dividingBy: 1)
-        return hue < 0 ? hue + 1 : hue
-    }
-
-    /// A palette slot for charts that use a fixed set of colors: the top-level folder's rank, stepped by
-    /// the sibling ranks below it, so neighbours differ and the slot is still the same at any zoom.
-    public func paletteIndex(of ref: NodeRef) -> Int {
-        let path = chain(of: ref)
-        guard path.count > 1 else { return 0 }
-        var index = position(of: path[1]).rank
-        for level in 2 ..< max(2, path.count) { index += position(of: path[level]).rank + 1 }
-        return index
+        return FolderPalette.swatch(topRank: top.rank, depth: depthBelowTopLevel(of: ref),
+                                    hueNudge: hueNudge, lightnessNudge: lightnessNudge)
     }
 
     /// How many levels below its top-level folder an item is (0 for the folder itself), capped at 2.
