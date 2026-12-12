@@ -63,14 +63,14 @@ public struct SidebarListView: View {
     private func childrenList(tree: FileTree, zoomRoot: NodeRef) -> some View {
         let children = tree.children(of: zoomRoot)
         let parentTotal = max(1, model.effectiveSize(of: zoomRoot))
-        let midFractions = computeMidFractions(children: children, total: parentTotal)
+        let colorKey = FolderColorKey.shared(for: tree)
         let indexed = Array(children.enumerated())
         let sized = indexed.filter { model.effectiveSize(of: $0.element) > 0 }
         let empty = indexed.filter { model.effectiveSize(of: $0.element) == 0 }
 
         return List(selection: $model.selectedRef) {
             ForEach(sized, id: \.element) { idx, ref in
-                childRow(tree: tree, ref: ref, idx: idx, parentTotal: parentTotal, midFraction: midFractions[idx])
+                childRow(tree: tree, ref: ref, idx: idx, parentTotal: parentTotal, colorKey: colorKey)
             }
             if !empty.isEmpty {
                 Button {
@@ -85,7 +85,7 @@ public struct SidebarListView: View {
                 .help("Items that take no space on disk")
                 if showsEmpty {
                     ForEach(empty, id: \.element) { idx, ref in
-                        childRow(tree: tree, ref: ref, idx: idx, parentTotal: parentTotal, midFraction: midFractions[idx])
+                        childRow(tree: tree, ref: ref, idx: idx, parentTotal: parentTotal, colorKey: colorKey)
                     }
                 }
             }
@@ -93,14 +93,14 @@ public struct SidebarListView: View {
         .listStyle(.inset)
     }
 
-    private func childRow(tree: FileTree, ref: NodeRef, idx: Int, parentTotal: UInt64, midFraction: Double) -> some View {
+    private func childRow(tree: FileTree, ref: NodeRef, idx: Int, parentTotal: UInt64, colorKey: FolderColorKey) -> some View {
         let node = tree.node(at: ref)
         let size = model.effectiveSize(of: ref)
         let share = Double(size) / Double(parentTotal)
         let swatch = ChartPalette.color(
-            depth: 0,
+            depth: colorKey.depthBelowTopLevel(of: ref),
             siblingIndex: idx,
-            angleFraction: midFraction,
+            folderSwatch: colorKey.swatch(of: ref),
             mode: model.colorMode,
             flags: node?.flags ?? [],
             modTime: node?.modTime ?? 0,
@@ -296,19 +296,5 @@ public struct SidebarListView: View {
         if node.isHardLinkDup { return "Hard-link duplicate (0 counted)" }
         if node.isCompressed { return "APFS compressed" }
         return nil
-    }
-
-    private func computeMidFractions(children: [NodeRef], total: UInt64) -> [Double] {
-        var result: [Double] = []
-        result.reserveCapacity(children.count)
-        let denom = Double(max(1, total))
-        var running: UInt64 = 0
-        for ref in children {
-            let sz = model.effectiveSize(of: ref)
-            let mid = (Double(running) + Double(sz) * 0.5) / denom
-            result.append(mid)
-            running &+= sz
-        }
-        return result
     }
 }

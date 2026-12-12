@@ -619,7 +619,9 @@ public struct MainWorkspaceView: View {
                             onStage: { model.addToReviewList($0) },
                             onExplain: { model.explain($0) },
                             canStepUp: model.breadcrumbs.count > 1,
-                            selectedRef: model.selectedRef
+                            selectedRef: model.selectedRef,
+                            onMove: { model.moveSelection(by: $0, among: $1) },
+                            onOpenSelection: { model.openSelection() }
                         )
                     case .sunburst:
                         Sunburst3DView(
@@ -634,7 +636,9 @@ public struct MainWorkspaceView: View {
                             onStage: { model.addToReviewList($0) },
                             onExplain: { model.explain($0) },
                             canStepUp: model.breadcrumbs.count > 1,
-                            selectedRef: model.selectedRef
+                            selectedRef: model.selectedRef,
+                            onMove: { model.moveSelection(by: $0, among: $1) },
+                            onOpenSelection: { model.openSelection() }
                         )
                     case .treemap:
                         TreemapCanvasView(
@@ -646,13 +650,13 @@ public struct MainWorkspaceView: View {
                             onDrillDown: { model.drillDown(to: $0) },
                             onStage: { model.addToReviewList($0) },
                             onExplain: { model.explain($0) },
-                            selectedRef: model.selectedRef
+                            selectedRef: model.selectedRef,
+                            onMove: { model.moveSelection(by: $0, among: $1) },
+                            onOpenSelection: { model.openSelection() },
+                            onStepUp: { model.stepUp() },
+                            onEscape: { model.escape() },
+                            canStepUp: model.breadcrumbs.count > 1
                         )
-                        .focusable()
-                        .focusEffectDisabled()
-                        .onExitCommand { model.escape() }
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("Treemap of \(tree.name(of: zoomRoot)), \(tree.children(of: zoomRoot).count) items")
                     }
                 }
                 // Room for the floating controls; the chart itself stays plain content.

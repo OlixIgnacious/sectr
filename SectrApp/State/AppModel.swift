@@ -664,6 +664,27 @@ public final class AppModel {
         rebuildBreadcrumbs(to: ref)
     }
 
+    /// Arrow keys: move the selection through the items a chart is showing, in its order (biggest first).
+    /// With nothing selected the first press picks the first (Down/Right) or last (Up/Left) item.
+    public func moveSelection(by step: Int, among refs: [NodeRef]) {
+        guard !refs.isEmpty else { return }
+        // A click can select something nested inside one of the items; step from the item that holds it.
+        var anchor = selectedRef
+        while let candidate = anchor, !refs.contains(candidate) { anchor = tree?.parentRef(of: candidate) }
+        if let anchor, let index = refs.firstIndex(of: anchor) {
+            selectedRef = refs[max(0, min(refs.count - 1, index + step))]
+        } else {
+            selectedRef = step > 0 ? refs.first : refs.last
+        }
+    }
+
+    /// Return: open the selected folder, like a double click.
+    public func openSelection() {
+        guard let tree, let selected = selectedRef, selected != zoomRoot,
+              tree.node(at: selected)?.isDirectory == true else { return }
+        drillDown(to: selected)
+    }
+
     /// Esc: first let go of the selection, then step up a folder. Cmd-Up always steps up.
     public func escape() {
         if let selected = selectedRef, let zoom = zoomRoot, selected != zoom {

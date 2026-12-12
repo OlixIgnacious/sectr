@@ -1,0 +1,77 @@
+import Foundation
+
+/// Where an item sits in the whole scan, as the information a chart needs to color it. It depends only on
+/// the tree (which top-level folder an item is under, and its rank among its siblings), never on what
+/// the chart is zoomed into, so an item keeps its color when you open the folder above it or step back.
+///
+/// Children are stored biggest first, so "rank" is simply the position in `FileTree.children(of:)`.
+public final class FolderColorKey {
+    private let tree: FileTree
+    private let lock = NSLock()
+    private var positions: [NodeRef: (rank: Int, count: Int)] = [:]
+
+    public init(tree: FileTree) {
+        self.tree = tree
+    }
+
+    private static let cacheLock = NSLock()
+    nonisolated(unsafe) private static var cached: (arenaID: UUID, key: FolderColorKey)?
+
+    /// One key per tree, reused by every chart and list that colors from it. Rank lookups touch a folder's
+    /// whole child list, which is expensive for a folder with tens of thousands of entries, so they are
+    /// worth keeping until the tree is replaced.
+    public static func shared(for tree: FileTree) -> FolderColorKey {
+        cacheLock.lock(); defer { cacheLock.unlock() }
+        let id = tree.arenaID
+        if let cached, cached.arenaID == id { return cached.key }
+        let key = FolderColorKey(tree: tree)
+        cached = (id, key)
+        return key
+    }
+
+    /// The scan root down to `ref`, inclusive.
+    func chain(of ref: NodeRef) -> [NodeRef] {
+        var out: [NodeRef] = [ref]
+        var cursor = ref
+        while let parent = tree.parentRef(of: cursor) {
+            out.append(parent)
+            cursor = parent
+        }
+        return out.reversed()
+    }
+
+    private func position(of ref: NodeRef) -> (rank: Int, count: Int) {
+        lock.lock(); defer { lock.unlock() }
+        if let known = positions[ref] { return known }
+        guard let parent = tree.parentRef(of: ref) else { return (0, 1) }
+        let kids = tree.children(of: parent)
+        for (index, kid) in kids.enumerated() { positions[kid] = (index, kids.count) }
+        return positions[ref] ?? (0, 1)
+    }
+
+    /// The calm "By Folder" color of an item: the top-level folder's palette slot, stepped down in lightness
+    /// by depth, with a small hue and lightness nudge from its rank among its siblings so neighbours differ.
+    /// It depends only on the tree, so an item keeps its color at any zoom.
+    public func swatch(of ref: NodeRef) -> FolderSwatch {
+        let path = chain(of: ref)
+        guard path.count > 1 else { return FolderPalette.swatch(topRank: FolderPalette.hues.count, depth: 0) }
+        let top = position(of: path[1])
+        var hueNudge = 0.0, lightnessNudge = 0.0
+        for level in 2 ..< max(2, path.count) {
+            let p = position(of: path[level])
+            let spread = (Double(p.rank) + 0.5) / Double(max(1, p.count)) - 0.5      // -0.5 ... 0.5
+            let fade = pow(0.75, Double(level - 2))
+            hueNudge += spread * 40 * fade                                             // stays well inside one hue slice
+            lightnessNudge += (p.rank % 2 == 0 ? 0.035 : -0.035) * fade
+        }
+        return FolderPalette.swatch(topRank: top.rank, depth: depthBelowTopLevel(of: ref),
+                                    hueNudge: hueNudge, lightnessNudge: lightnessNudge)
+    }
+
+    /// How many levels below its top-level folder an item is (0 for the folder itself), capped at 4.
+    /// Brightness steps by this, not by how deep the chart happens to be drawn; the cap keeps items deep
+    /// inside a folder as readable as the ones just below it.
+    public func depthBelowTopLevel(of ref: NodeRef) -> Int {
+        min(4, max(0, chain(of: ref).count - 2))
+    }
+}

@@ -22,6 +22,25 @@ The test copy is ad-hoc signed, so it has **no Full Disk Access**. If it runs it
 - README screenshots: `scripts/capture-screenshots.sh` (demo Mac, 1280 × 800, every view, the menu bar window).
 - README hero GIF: `scripts/capture-hero-gif.sh`. Record with `screencapture -v -l<window id>` (only Sectr's window), never `-R`: on a multi-display Mac a region can pick up other apps' windows. Keep the whole window on one screen, or the part past the edge is missing from the recording.
 
+## The test copy shares the owner's preferences
+
+The test copy has the same bundle ID as the real app, so it reads and writes `~/Library/Preferences/com.olixstudios.Sectr.plist`. Things that persist and bite later: the chart style (any View ▸ Orbs/Sunburst/Treemap click), the Settings window's tab and frame, `sectr.hoverHintsSeen` (hover hints stop showing at 30), `sectr.fdaBannerDismissed` (a stray click on the banner), `sectr.intro.seen`.
+
+- **Prefer argument overrides**, which are volatile and never saved: `-sectr.chart.style Orbs|Sunburst|Treemap`, `-sectr.chart.colorMode "By Age"|"By Status"`, `-sectr.appearance.mode Light|Dark|Auto`, `-sectr.itemList.visible YES`, `-sectr.intro.seen NO` (forces the first-run card), `-SectrSkyHour 13`.
+- **Look at and restore the file with PlistBuddy**; the `defaults` command in this shell is redirected to a container path and fails. `plutil -p ~/Library/Preferences/com.olixstudios.Sectr.plist | grep "sectr\.\|Settings"`, then `/usr/libexec/PlistBuddy -c "Set :sectr.hoverHintsSeen 0" "$P"` (or `Delete :key`), then `killall cfprefsd`. Do this at the end of every session that drove the UI.
+- **Kill only your own PID** (`kill $PID`). Never `pkill -f "Sectr.app"`: it can take down the owner's running app.
+
+## Window geometry and capturing other windows
+
+- The window is not always 1280 × 800: it reopens at its saved size. `build/tools/sectr-window PID` prints one line per window (`id width height x y`; the main window first, the Settings window second). Convert a point read off a `-small.png` (1000 px wide) to a global point with `x = originX + smallX * width / 1000`, `y = originY + smallY * width / 1000`.
+- `shot.sh` captures the main window only, sheets included. For the Settings window use `screencapture -x -o -l<id>` with its id from `sectr-window`. Popovers and menus are separate windows that `-l` of the main window doesn't include; for a *private* look use `screencapture -x -R<x>,<y>,<w>,<h>` over the window (never publish a region capture).
+- Sheets and the Help menu are reachable with accessibility (`click menu item "Keyboard Shortcuts" of menu 1 of menu bar item "Help" of menu bar 1`); dismiss a sheet with `key code 53` (Esc) or `key code 36` (Return for the default button).
+- Animations: capture a mid-animation frame by sleeping ~0.4 s after the trigger, then a settled one after ~2.5 s.
+
+## Light and layout audit
+
+For any visual change, capture Storage (all three chart styles), Growth Diff and Dev & AI Bloat in **Dark at 22**, **Light at 13** and **Light at 22** (`-sectr.appearance.mode Light -SectrSkyHour 13`), plus the Settings window and any sheet. Look for text that is white on a pale tint, orange/teal/green text with weak contrast on white (use the adaptive `sectr*` tokens), and pale Metal dots on a light sky. Also capture at the minimum window size (`set size of window 1 to {940, 652}`) and at 1280 × 800: nothing may hide under the bottom dock.
+
 ## Drive the UI
 
 Accessibility via System Events works for menus, toolbar buttons and segmented pickers:
@@ -46,6 +65,7 @@ build/tools/sectr-pointer glide X Y    # eased 0.7 s move from where the pointer
 build/tools/sectr-pointer glideclick X Y
 ```
 
+- A *real* double click needs `doubleclick` (it sends click counts 1 and 2); two `click`s are two single clicks, and in Sectr a single click only selects.
 - Make the app frontmost first (`set frontmost of (first process whose unix id is PID) to true`), and close the Settings window if open. A click on an inactive window only activates it, so click again.
 - Synthetic right-clicks don't open `NSMenu`s (orb and sunburst context menus). To test a menu action, add a temporary `TEMP-…` launch hook that calls the same model method, and remove it afterwards.
 - Move the pointer away when done (`move` to a bottom corner) so hover state doesn't linger in later shots.

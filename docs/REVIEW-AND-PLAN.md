@@ -1,5 +1,7 @@
 # Sectr — Architecture & UX Review and Fix Plan
 
+> **Historical note (Dec 2026).** This is a record of the review as it was written. The daily background scan and the automatic FSEvents refresh described below were removed later: Sectr now rescans once at launch and otherwise changes only when you rescan or act. `CLAUDE.md` has the current behavior.
+
 _6 Dec 2026 · covers build 3 (1.0.0) and the App Store resubmission · Phase 1 merged to `develop`; Phase 2 steps 1–5 on `feature/phase-2-snapshot-swap` (`swift test`: 39 tests; both app schemes build); manual testing pending_
 
 ## 0. What happened today (context)

@@ -31,6 +31,43 @@ The owner asks for commits explicitly ("commit it", "commit both"). Never commit
 
 Message style: an imperative subject (~60 characters); a body of short dash lines saying what changed and why, in plain words.
 
+## Work that was already in the tree
+
+At the start of a session note `git status`: files modified or untracked before you began (a release workflow, scripts, a half-written feature) are the owner's work in progress. Leave them out of your commits and say so; never `git add -A`. Name them in the summary.
+
+## Staging part of a file when hunks interleave
+
+`git apply --cached` with an edited diff is fragile when a file carries several features. Instead build the intermediate content yourself and put it in the index:
+
+```
+python3 - <<'PY'
+import subprocess
+p='path/to/File.swift'
+head=subprocess.run(['git','show','HEAD:'+p],capture_output=True,text=True).stdout
+new=head.replace('old text','new text')            # only the change that belongs in this commit
+sha=subprocess.run(['git','hash-object','-w','--stdin'],input=new,capture_output=True,text=True).stdout.strip()
+subprocess.run(['git','update-index','--cacheinfo',f'100644,{sha},{p}'],check=True)
+PY
+```
+
+The working tree keeps the full file, so the next `git add` stages the rest. Build the staged state from `git checkout-index -a --prefix=$D/` as above. When two features live in the same big shared files (this repo's `MainWorkspaceView`, `AppModel`), make fewer, coarser commits that each build and say so in the summary, instead of risking broken intermediates.
+
+## Getting work to `develop` and `main`
+
+Only when the owner asks, and ask which route if it isn't clear (the flow is feature → `develop` → `main`). Use throwaway worktrees so a dirty working tree is never disturbed:
+
+```
+git fetch origin
+git worktree add $SCRATCH/wt-develop develop && cd $SCRATCH/wt-develop
+git merge --ff-only origin/develop && git merge --no-ff feature/X -m "Merge branch 'feature/X' into develop"
+git diff feature/X HEAD            # must print nothing when the feature was based on develop
+git push origin develop
+# then the same in a worktree on main: merge --no-ff develop, push
+git worktree remove --force $SCRATCH/wt-develop
+```
+
+Pushes to `develop` and `main` run only the Build workflow; releases fire on `v*` tags, so never create a tag unasked. Afterwards watch `gh run list` and report the result; local `develop`/`main` stay behind until the owner pulls.
+
 ## Fixing a commit that doesn't build after it was pushed
 
 Only when the owner asks. Rebuild the series on a temporary branch, check that the result is identical, then force-push with a lease:

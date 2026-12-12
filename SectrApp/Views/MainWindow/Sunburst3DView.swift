@@ -22,6 +22,9 @@ struct Sunburst3DView: View {
     var canStepUp = false
     /// The item picked with a single click; its wedge stays raised.
     var selectedRef: NodeRef? = nil
+    /// Arrow keys (step, the refs the chart shows) and Return.
+    var onMove: (Int, [NodeRef]) -> Void = { _, _ in }
+    var onOpenSelection: () -> Void = {}
 
     @State private var hovered: SunburstWedge?
     @State private var hoveredColor: Color = .gray
@@ -52,6 +55,8 @@ struct Sunburst3DView: View {
                 },
                 stepUp: onStepUp,
                 escape: onEscape,
+                move: { onMove($0, (layout.rings.first ?? []).filter { !$0.isOther }.compactMap(\.ref)) },
+                openSelection: onOpenSelection,
                 stage: onStage,
                 explain: onExplain,
                 reveal: { FileActions.revealInFinder(path: tree.fullDiskPath(for: $0)) },
@@ -83,12 +88,12 @@ struct Sunburst3DView: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(title), \(total)")
         .accessibilityChildren {
-            Button("\(title), \(total), Step Up") { onStepUp() }
-            ForEach(layout.rings.first ?? []) { wedge in
-                Button("\(wedge.name), \(SizeFormatter.string(fromBytes: wedge.size))") {
-                    if let ref = wedge.ref { wedge.isDirectory ? onDrillDown(ref) : onSelect(ref) }
-                }
-            }
+            ChartAccessibleItems(
+                title: "\(title), \(total)",
+                items: (layout.rings.first ?? []).filter { !$0.isOther }.compactMap { wedge in
+                    wedge.ref.map { ChartItem(ref: $0, name: wedge.name, size: wedge.size, share: wedge.shareOfParent, isDirectory: wedge.isDirectory) }
+                },
+                canStepUp: canStepUp, onSelect: onSelect, onOpen: onDrillDown, onStepUp: onStepUp)
         }
     }
 
@@ -125,17 +130,9 @@ struct Sunburst3DView: View {
         .accessibilityHidden(true)
     }
 
-    /// The colour the wedge is drawn in: By Folder uses the per-folder palette of the 3D rings
-    /// (`Cake.build`), not the flat chart's colour.
-    private func swatch(_ wedge: SunburstWedge, in layout: SunburstLayout) -> Color {
-        guard layout.key.colorMode == .folders else { return wedge.fillColor }
-        let ring = layout.rings.first ?? []
-        let family = ring.firstIndex { $0.id == wedge.id } ?? 0
-        let sibling = ring.prefix(family).filter { $0.endAngle - $0.startAngle >= 0.014 }.count
-        let palette = OrbExplorerFolder.palette
-        let c = OrbExplorerFolder.linearRGB(palette[family % palette.count]) * (sibling % 2 == 0 ? 1 : 0.88)
-        return Color(.sRGBLinear, red: Double(c.x), green: Double(c.y), blue: Double(c.z))
-    }
+    /// The colour the wedge is drawn in: the shared palette's color for it (the same one the flat charts and
+    /// the list use), so the legend and hover card match what is on screen.
+    private func swatch(_ wedge: SunburstWedge, in layout: SunburstLayout) -> Color { wedge.fillColor }
 
     private func hoverCard(_ wedge: SunburstWedge, total: UInt64) -> some View {
         let share = Double(wedge.size) / Double(max(1, total))
@@ -174,6 +171,9 @@ struct Sunburst3DActions {
     let stepUp: () -> Void
     /// Esc: clear the selection first, then go up.
     let escape: () -> Void
+    /// Arrow keys: -1 previous, +1 next item. Return opens the selected folder.
+    let move: (Int) -> Void
+    let openSelection: () -> Void
     let stage: (NodeRef) -> Void
     let explain: (NodeRef) -> Void
     let reveal: (NodeRef) -> Void
@@ -227,15 +227,16 @@ private enum Cake {
     static let hubRadius: Float = 0.235
     static let ringWidth: Float = (1 - 0.25) / Float(SunburstLayout.maxRings)
     static let hubHeight: Float = 0.30
-    static let radialGap: Float = 0.005
-    static let angularGap: Float = 0.006            // world units along the arc
+    static let radialGap: Float = 0.011
+    static let angularGap: Float = 0.014            // world units along the arc
 
     static func inner(_ depth: Int) -> Float { 0.25 + Float(depth) * ringWidth + radialGap }
     static func outer(_ depth: Int) -> Float { 0.25 + Float(depth + 1) * ringWidth - radialGap }
 
-    /// Rings step down outward; a bigger share of its parent stands a little taller.
-    static func height(depth: Int, share: Double) -> Float {
-        0.07 + Float(SunburstLayout.maxRings - 1 - depth) * 0.035 + Float(min(1, max(0, share))) * 0.09
+    /// Rings step down outward like a tiered cake, and every wedge in a ring stands the same height: the
+    /// angle already says how big it is, and a second (height) signal for the same number only adds noise.
+    static func height(depth: Int) -> Float {
+        0.07 + Float(SunburstLayout.maxRings - 1 - depth) * 0.035 + 0.045
     }
 
     /// The wedges flattened in ring order, so a vertex's wedge index finds its wedge.
@@ -275,23 +276,10 @@ private enum Cake {
             }
         }
 
-        // The hub.
-        block(ri: 0, ro: hubRadius, a0: 0, a1: 2 * .pi, h: hubHeight, c: SIMD4(0.11, 0.14, 0.22, 1), id: -1, walls: false)
-
-        // Tonal is grey by design in 2D; in 3D it takes the Orbs palette instead: each top-level folder
-        // its own hue, everything inside it the same hue a little deeper per ring.
-        let firstRing = layout.rings.first ?? []
-        func tonal(_ wedge: SunburstWedge, depth: Int, sibling: Int) -> SIMD4<Float> {
-            let mid = (wedge.startAngle + wedge.endAngle) / 2
-            let family = firstRing.firstIndex { mid >= $0.startAngle && mid <= $0.endAngle } ?? 0
-            let base = OrbExplorerFolder.linearRGB(OrbExplorerFolder.palette[family % OrbExplorerFolder.palette.count])
-            let shade = Float(1.0 - Double(depth) * 0.13) * (sibling % 2 == 0 ? 1 : 0.88)
-            return SIMD4(base * shade, 1)
-        }
+        // The core is left blank on purpose: just the hole in the middle of the rings, with the folder's name in it.
 
         for (depth, ring) in layout.rings.enumerated() where depth < SunburstLayout.maxRings {
             let ri = inner(depth), ro = outer(depth)
-            var sibling = 0
             for wedge in ring {
                 // Slivers under ~0.8° read as noise in 3D; their space shows as a gap.
                 guard wedge.endAngle - wedge.startAngle >= 0.014 else { continue }
@@ -301,10 +289,9 @@ private enum Cake {
                 guard a1 > a0 else { continue }
                 let id = Float(wedges.count)
                 wedges.append(wedge)
-                let fill = layout.key.colorMode == .folders ? tonal(wedge, depth: depth, sibling: sibling) : color(wedge.fillColor)
-                sibling += 1
+                let fill = color(wedge.fillColor)
                 colors.append(SIMD3(fill.x, fill.y, fill.z))
-                block(ri: ri, ro: ro, a0: a0, a1: a1, h: height(depth: depth, share: wedge.shareOfParent), c: fill, id: id)
+                block(ri: ri, ro: ro, a0: a0, a1: a1, h: height(depth: depth), c: fill, id: id)
             }
         }
         return (vertices, wedges, colors)
@@ -368,11 +355,7 @@ final class Sunburst3DNSView: NSView, MTKViewDelegate {
         titleField.alignment = .center
         titleField.maximumNumberOfLines = 2
         titleField.lineBreakMode = .byTruncatingMiddle
-        let shadow = NSShadow()
-        shadow.shadowBlurRadius = 4
-        shadow.shadowColor = NSColor.black.withAlphaComponent(0.6)
-        titleField.shadow = shadow
-        titleField.setAccessibilityElement(false)
+        titleField.setAccessibilityElement(false)    // the text carries its own halo (see updateTitle)
         addSubview(titleField)
 
         guard let device = metalView.device else { return }
@@ -448,14 +431,16 @@ final class Sunburst3DNSView: NSView, MTKViewDelegate {
 
     // MARK: Camera
 
-    private var elevation: Float { 0.92 }            // radians above the floor (~53°)
-    private let fov: Float = 30 * .pi / 180
+    private static let elevation: Float = 0.92       // radians above the floor (~53°)
+    private static let fov: Float = 30 * .pi / 180
 
-    private func viewProjection(size: CGSize) -> simd_float4x4 {
+    private func viewProjection(size: CGSize) -> simd_float4x4 { Self.viewProjection(size: size) }
+
+    private static func viewProjection(size: CGSize) -> simd_float4x4 {
         let aspect = Float(max(size.width, 1) / max(size.height, 1))
         let t = tan(fov / 2)
         // Far enough that the whole cake fits, across and up-down (tilted, it's shorter than it is wide).
-        let distance = max(1.16 / (t * min(aspect, 1.4)), 0.98 / t)
+        let distance = max(1.2 / (t * min(aspect, 1.4)), 1.16 / t)
         let eye = SIMD3<Float>(0, -distance * cos(elevation), distance * sin(elevation))
         let centre = SIMD3<Float>(0, 0.02, 0.08)
         return Self.perspective(fovy: fov, aspect: aspect, near: 0.1, far: 20) * Self.lookAt(eye: eye, centre: centre, up: SIMD3(0, 0, 1))
@@ -484,17 +469,26 @@ final class Sunburst3DNSView: NSView, MTKViewDelegate {
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
         paragraph.lineBreakMode = .byTruncatingMiddle
+        // White on a dark window, dark ink on a light one, each with a halo of the opposite tone.
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let ink = dark ? NSColor.white : NSColor(white: 0.1, alpha: 1)
+        let shadow = NSShadow()
+        shadow.shadowColor = (dark ? NSColor.black : NSColor.white).withAlphaComponent(0.75)
+        shadow.shadowBlurRadius = 4
+        shadow.shadowOffset = .zero
         let text = NSMutableAttributedString(string: titleText.0 + "\n", attributes: [
-            .font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: NSColor.white, .paragraphStyle: paragraph])
+            .font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: ink, .paragraphStyle: paragraph, .shadow: shadow])
         text.append(NSAttributedString(string: titleText.1, attributes: [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular),
-            .foregroundColor: NSColor.white.withAlphaComponent(0.7), .paragraphStyle: paragraph]))
+            .foregroundColor: ink.withAlphaComponent(0.85), .paragraphStyle: paragraph, .shadow: shadow]))
         titleField.attributedStringValue = text
         placeTitle()
     }
 
     private func placeTitle() {
-        let top = project(SIMD3(0, 0, Cake.hubHeight * max(rise, 0.01)))
+        // The middle of the hole as the eye sees it: the near wall of the innermost ring hides the floor, and the
+        // far wall hides the top of the opening, so the visible patch of sky sits about halfway up the wall.
+        let top = project(SIMD3(0, 0, Cake.height(depth: 0) * 0.5))
         let width: CGFloat = 150, height: CGFloat = 36
         let frame = CGRect(x: top.x - width / 2, y: top.y - height / 2, width: width, height: height).integral
         if titleField.frame != frame { titleField.frame = frame }
@@ -545,14 +539,14 @@ final class Sunburst3DNSView: NSView, MTKViewDelegate {
         for (depth, ring) in layout.rings.enumerated() where depth < SunburstLayout.maxRings {
             defer { offset += ring.count }
             // Try the tallest height a wedge in this ring can have, then check against that wedge's own height.
-            for candidateHeight in [Cake.height(depth: depth, share: 1), Cake.height(depth: depth, share: 0)] {
+            for candidateHeight in [Cake.height(depth: depth)] {
                 let first = hitPlane(candidateHeight * rise + lift)
                 guard first.r >= Cake.inner(depth), first.r <= Cake.outer(depth) else { continue }
                 guard let local = ring.firstIndex(where: { first.angle >= Float($0.startAngle) && first.angle <= Float($0.endAngle) }) else { continue }
                 let index = wedgeIndex(of: ring[local])
                 guard let index else { continue }
                 let ownLift: Float = index == hovered ? lift : 0
-                let own = hitPlane(Cake.height(depth: depth, share: ring[local].shareOfParent) * rise + ownLift)
+                let own = hitPlane(Cake.height(depth: depth) * rise + ownLift)
                 if own.r >= Cake.inner(depth), own.r <= Cake.outer(depth),
                    own.angle >= Float(ring[local].startAngle), own.angle <= Float(ring[local].endAngle),
                    own.t < (best?.t ?? .infinity) {
@@ -615,7 +609,14 @@ final class Sunburst3DNSView: NSView, MTKViewDelegate {
     }
 
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 { actions?.escape() } else { super.keyDown(with: event) }   // Esc goes up
+        let plain = event.modifierFlags.intersection([.command, .option, .control]).isEmpty
+        switch event.keyCode {
+        case 53: actions?.escape()                                           // Esc: clear the selection, then go up
+        case 123 where plain, 126 where plain: actions?.move(-1)                         // ← ↑ : the previous (bigger) item
+        case 124 where plain, 125 where plain: actions?.move(1)                          // → ↓ : the next item
+        case 36 where plain, 76 where plain: actions?.openSelection()                    // Return: open the selected folder
+        default: super.keyDown(with: event)
+        }
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -746,8 +747,11 @@ final class Sunburst3DNSView: NSView, MTKViewDelegate {
         float diffuse = max(dot(n, light), 0.0);
         float top = step(0.9, n.z);
         // Tops catch the light; walls stay a little darker so the steps read.
-        float shade = mix(0.42 + 0.5 * diffuse, 0.78 + 0.28 * diffuse, top);
+        float shade = mix(0.58 + 0.42 * diffuse, 0.98 + 0.26 * diffuse, top);
         float3 col = in.color * shade;
+        // Lighting dims colour; give a little saturation back so the neon fills still pop.
+        float grey = dot(col, float3(0.30, 0.59, 0.11));
+        col = mix(float3(grey), col, 1.22);
         col = mix(col, col * 1.35 + 0.04, in.hot);
         // A faint cool rim on the walls, for depth against the sky.
         col += (1.0 - top) * pow(1.0 - abs(n.z), 3.0) * 0.04 * float3(0.6, 0.75, 1.0);
