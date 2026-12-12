@@ -230,12 +230,13 @@ public enum DevBloatScanner {
                 action: .trash
             )
         }
-        if parentDisplayPath.hasSuffix("/Library/Developer/Xcode/iOS DeviceSupport") {
+        for platform in ["iOS", "watchOS", "tvOS", "visionOS"]
+        where parentDisplayPath.hasSuffix("/Library/Developer/Xcode/\(platform) DeviceSupport") {
             return DevBloatFinding(
                 ref: ref, name: name, displayPath: displayPath, diskPath: diskPath,
                 allocatedSize: size, modTime: modTime,
                 category: .mobile, safetyTier: .safeCache,
-                ruleName: "iOS DeviceSupport (\(name))",
+                ruleName: "\(platform) DeviceSupport (\(name))",
                 action: .trash
             )
         }
@@ -322,6 +323,16 @@ public enum DevBloatScanner {
                 ruleName: "Xcode Archives",
                 action: .revealOnly(warningNote: "Excluded by default: holds dSYMs required for crash symbolication."),
                 excludedByDefault: true
+            )
+        }
+        // Logs Xcode copied from connected devices: diagnostic only, copied again when a device reconnects.
+        if isAtHome(displayPath, suffix: "/Library/Developer/Xcode/iOS Device Logs", home: homeDirectory) {
+            return DevBloatFinding(
+                ref: ref, name: name, displayPath: displayPath, diskPath: diskPath,
+                allocatedSize: size, modTime: modTime,
+                category: .mobile, safetyTier: .safeCache,
+                ruleName: "iOS Device Logs",
+                action: .trash
             )
         }
         if displayPath.hasSuffix("/Library/Developer/CoreSimulator") {

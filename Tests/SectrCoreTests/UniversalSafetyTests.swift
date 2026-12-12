@@ -37,6 +37,7 @@ struct UniversalSafetyTests {
         #expect(KnownLocations.accountHomeRoot(of: "/Users/Shared/x") == nil)
         #expect(KnownLocations.accountHomeRoot(of: "/Volumes/Backup/Users/Shared/x") == nil)
         #expect(KnownLocations.accountHomeRoot(of: "/Users/.localized") == nil)
+        #expect(KnownLocations.accountHomeRoot(of: "/Users/Deleted Users/riley.dmg") == nil)
         #expect(KnownLocations.accountHomeRoot(of: "/Users") == nil)
         #expect(KnownLocations.accountHomeRoot(of: "/Volumes/Backup/Users") == nil)
         #expect(KnownLocations.accountHomeRoot(of: "/Volumes/Backup") == nil)
@@ -80,6 +81,27 @@ struct UniversalSafetyTests {
         #expect(match("/Users/sam/Projects/build.pkg", directory: true) == nil)
     }
 
+    @Test("A deleted account's saved home is checked first, not mistaken for a live account")
+    func deletedUsers() {
+        for path in ["/Users/Deleted Users", "/Users/Deleted Users/riley.dmg"] {
+            let found = match(path, directory: path.hasSuffix("Users"))
+            #expect(found?.verdict == .reviewFirst, "\(path)")
+            #expect(found?.note.contains("another account's folder") == false, "\(path)")
+        }
+        // The Review List still refuses it (another user's files), so this is explanation, not a way to delete.
+        #expect(DeletionGuard.protectionReason(forPath: "/Users/Deleted Users/riley.dmg", homeDirectory: "/Users/sam") != nil)
+    }
+
+    @Test("Xcode's device logs, module cache and other-platform support files regenerate")
+    func xcodeExtras() {
+        for rel in ["Library/Developer/Xcode/iOS Device Logs", "Library/Developer/Xcode/DerivedData/ModuleCache.noindex",
+                    "Library/Developer/Xcode/watchOS DeviceSupport", "Library/Developer/Xcode/tvOS DeviceSupport"] {
+            #expect(match("/Users/sam/" + rel)?.verdict == .regenerates, "\(rel)")
+        }
+        // Archives still need a look: they hold the symbols for crash reports.
+        #expect(match("/Users/sam/Library/Developer/Xcode/Archives")?.verdict == .reviewFirst)
+    }
+
     // MARK: Developer tools beyond one person's stack
 
     @Test("Common package caches regenerate, and Maven's repository is checked first")
@@ -119,6 +141,23 @@ struct UniversalSafetyTests {
         }
         #expect(byRule["Maven Local Repository"] == .caution)
         #expect(findings.count == 9, "only the real caches: \(findings.map(\.diskPath))")
+    }
+
+    @Test("The scanner tags Xcode device logs and each platform's DeviceSupport items")
+    func scannerXcode() {
+        let tree = FileTree(snapshot: makeTree([
+            (["Users", "sam", "Library", "Developer", "Xcode", "iOS Device Logs"], 20_000_000),
+            (["Users", "sam", "Library", "Developer", "Xcode", "watchOS DeviceSupport", "10.2 (21S364)"], 18_000_000),
+            (["Users", "sam", "Library", "Developer", "Xcode", "iOS DeviceSupport", "17.4 (21E213)"], 16_000_000),
+            // Not Xcode's:
+            (["Users", "sam", "work", "Library", "Developer", "Xcode", "iOS Device Logs"], 30_000_000),
+        ]))
+        let findings = DevBloatScanner.scan(tree: tree, homeDirectory: "/Users/sam")
+        let rules = Dictionary(uniqueKeysWithValues: findings.map { ($0.ruleName, $0.safetyTier) })
+        #expect(rules["iOS Device Logs"] == .safeCache)
+        #expect(rules["watchOS DeviceSupport (10.2 (21S364))"] == .safeCache)
+        #expect(rules["iOS DeviceSupport (17.4 (21E213))"] == .safeCache)
+        #expect(findings.count == 3, "\(findings.map(\.displayPath))")
     }
 
     @Test("Another account's caches are left out: the Review List would refuse them")
