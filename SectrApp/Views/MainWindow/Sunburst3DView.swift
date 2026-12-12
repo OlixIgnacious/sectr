@@ -227,6 +227,9 @@ private enum Cake {
     static let hubRadius: Float = 0.235
     static let ringWidth: Float = (1 - 0.25) / Float(SunburstLayout.maxRings)
     static let hubHeight: Float = 0.30
+    /// The hub sphere: a little smaller than the hole, resting low enough to sit in it.
+    static let sphereRadius: Float = 0.205
+    static let sphereCentre: Float = 0.17
     static let radialGap: Float = 0.011
     static let angularGap: Float = 0.014            // world units along the arc
 
@@ -276,8 +279,22 @@ private enum Cake {
             }
         }
 
-        // The hub.
-        // (No solid hub: an orb sits there, drawn behind the wedges by the SwiftUI view.)
+        // The hub: a glossy sphere sitting in the hole at the middle of the rings (id -1, which the shader lights
+        // as a sphere: soft diffuse, a specular highlight, a rim light and a blue-to-violet gradient).
+        let stacks = 28, slices = 56
+        func spherePoint(_ theta: Float, _ phi: Float) -> SunburstVertex {
+            let n = SIMD3(sin(theta) * sin(phi), sin(theta) * cos(phi), cos(theta))
+            return SunburstVertex(position: SIMD4(n * sphereRadius + SIMD3(0, 0, sphereCentre), -1),
+                                  normal: SIMD4(n, 0), color: SIMD4(0.10, 0.55, 1.0, 1))
+        }
+        for i in 0 ..< stacks {
+            let t0 = Float(i) / Float(stacks) * .pi, t1 = Float(i + 1) / Float(stacks) * .pi
+            for j in 0 ..< slices {
+                let p0 = Float(j) / Float(slices) * 2 * .pi, p1 = Float(j + 1) / Float(slices) * 2 * .pi
+                let a = spherePoint(t0, p0), b = spherePoint(t0, p1), c = spherePoint(t1, p1), d = spherePoint(t1, p0)
+                vertices.append(contentsOf: [a, b, c, a, c, d])
+            }
+        }
 
         for (depth, ring) in layout.rings.enumerated() where depth < SunburstLayout.maxRings {
             let ri = inner(depth), ro = outer(depth)
@@ -301,56 +318,11 @@ private enum Cake {
 
 // MARK: - The view
 
-/// The orb in the middle of the sunburst: the same dot sphere the Orbs chart draws, in its own small Metal view
-/// behind the cake, so the rings wrap around something alive instead of a grey disc.
-@MainActor
-private final class SunburstHubOrb: NSObject, MTKViewDelegate {
-    let view = MTKView(frame: .zero, device: MTLCreateSystemDefaultDevice())
-    private var renderer: OrbFieldRenderer?
-    private var clock = 0.0
-    private var lastFrame = CACurrentMediaTime()
-    private let seed = SIMD3<Float>(.random(in: 0...40), .random(in: 0...40), .random(in: 0...40))
-    private let phase = Float.random(in: 0..<15)
-
-    override init() {
-        super.init()
-        view.colorPixelFormat = .bgra8Unorm_srgb
-        view.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-        view.layer?.isOpaque = false
-        view.preferredFramesPerSecond = 30
-        view.delegate = self
-        if let device = view.device { renderer = OrbFieldRenderer(device: device, pixelFormat: view.colorPixelFormat) }
-    }
-
-    nonisolated func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
-
-    nonisolated func draw(in view: MTKView) {
-        MainActor.assumeIsolated { render() }
-    }
-
-    private func render() {
-        guard let renderer, let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
-              let commandBuffer = renderer.makeCommandBuffer() else { return }
-        let now = CACurrentMediaTime()
-        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { clock += min(0.05, now - lastFrame) }
-        lastFrame = now
-        let side = Float(view.bounds.width)
-        let orb = OrbFieldInstance(center: SIMD2(side / 2, side / 2), radius: side * 0.4, alpha: 1, gather: 0,
-                                   phase: phase, spin: phase + Float(clock) * 0.12, foldScale: 0.7, seed: seed)
-        let dark = view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        renderer.encode(into: commandBuffer, pass: pass, drawableSize: view.drawableSize,
-                        scale: Float(view.drawableSize.width / max(view.bounds.width, 1)), time: clock, dark: dark, orbs: [orb])
-        commandBuffer.present(drawable)
-        commandBuffer.commit()
-    }
-}
-
 @MainActor
 final class Sunburst3DNSView: NSView, MTKViewDelegate {
     var actions: Sunburst3DActions?
     var canStepUp = false
 
-    private let hubOrb = SunburstHubOrb()
     private let metalView = MTKView(frame: .zero, device: MTLCreateSystemDefaultDevice())
     private var pipeline: MTLRenderPipelineState?
     private var depthState: MTLDepthStencilState?
@@ -396,7 +368,6 @@ final class Sunburst3DNSView: NSView, MTKViewDelegate {
         metalView.frame = bounds
         metalView.delegate = self
         metalView.preferredFramesPerSecond = 60
-        addSubview(hubOrb.view)            // behind the cake
         addSubview(metalView)
 
         titleField.alignment = .center
@@ -438,8 +409,6 @@ final class Sunburst3DNSView: NSView, MTKViewDelegate {
     func stop() {
         metalView.isPaused = true
         metalView.delegate = nil
-        hubOrb.view.isPaused = true
-        hubOrb.view.delegate = nil
     }
 
     func setSelection(_ ref: NodeRef?) {
@@ -489,20 +458,6 @@ final class Sunburst3DNSView: NSView, MTKViewDelegate {
 
     private func viewProjection(size: CGSize) -> simd_float4x4 { Self.viewProjection(size: size) }
 
-    /// Where the hub sits on screen (points, top-left origin): its centre and its on-screen radius, so a view
-    /// behind the chart (the orb that fills the hub) can line up with it.
-    static func hubFrame(in size: CGSize) -> CGRect {
-        func project(_ p: SIMD3<Float>) -> CGPoint {
-            let clip = viewProjection(size: size) * SIMD4(p, 1)
-            let ndc = SIMD2(clip.x, clip.y) / clip.w
-            return CGPoint(x: CGFloat(ndc.x + 1) / 2 * size.width, y: CGFloat(1 - ndc.y) / 2 * size.height)
-        }
-        let centre = project(SIMD3(0, 0, Cake.hubHeight * 0.5))
-        let edge = project(SIMD3(Cake.hubRadius, 0, Cake.hubHeight * 0.5))
-        let radius = abs(edge.x - centre.x)
-        return CGRect(x: centre.x - radius, y: centre.y - radius, width: radius * 2, height: radius * 2)
-    }
-
     private static func viewProjection(size: CGSize) -> simd_float4x4 {
         let aspect = Float(max(size.width, 1) / max(size.height, 1))
         let t = tan(fov / 2)
@@ -550,13 +505,7 @@ final class Sunburst3DNSView: NSView, MTKViewDelegate {
     }
 
     private func placeTitle() {
-        // The hub orb sits in the hole at the middle of the rings, just inside its edge: an orb's bright rim is the
-        // part that reads, so it has to stay visible (drawn larger, the wedges would hide it).
-        let hub = Self.hubFrame(in: bounds.size)
-        let side = hub.width * 1.2
-        let orbFrame = CGRect(x: hub.midX - side / 2, y: hub.midY - side / 2, width: side, height: side).integral
-        if hubOrb.view.frame != orbFrame { hubOrb.view.frame = orbFrame }
-        let top = project(SIMD3(0, 0, Cake.hubHeight * max(rise, 0.01)))
+        let top = project(SIMD3(0, 0, Cake.sphereCentre * max(rise, 0.01)))
         let width: CGFloat = 150, height: CGFloat = 36
         let frame = CGRect(x: top.x - width / 2, y: top.y - height / 2, width: width, height: height).integral
         if titleField.frame != frame { titleField.frame = frame }
@@ -729,13 +678,8 @@ final class Sunburst3DNSView: NSView, MTKViewDelegate {
             metalView.enableSetNeedsDisplay = true
             metalView.isPaused = true
             metalView.needsDisplay = true
-            hubOrb.view.enableSetNeedsDisplay = true
-            hubOrb.view.isPaused = true
-            hubOrb.view.needsDisplay = true
             return
         }
-        hubOrb.view.enableSetNeedsDisplay = false
-        hubOrb.view.isPaused = !isOnScreen
         if metalView.isPaused && isOnScreen { lastFrame = CACurrentMediaTime() }
         metalView.isPaused = !isOnScreen
         metalView.preferredFramesPerSecond = 60
@@ -792,7 +736,7 @@ final class Sunburst3DNSView: NSView, MTKViewDelegate {
 
     struct V { float4 position; float4 normal; float4 color; };
     struct U { float4x4 viewProjection; float rotation; float rise; float hovered; float lift; float dark; float selected; float p1; float p2; };
-    struct Out { float4 position [[position]]; float3 normal; float3 color; float hot; float height; };
+    struct Out { float4 position [[position]]; float3 normal; float3 color; float hot; float height; float sphere; };
 
     vertex Out cakeVertex(uint id [[vertex_id]], const device V *vertices [[buffer(0)]], constant U &u [[buffer(1)]]) {
         V v = vertices[id];
@@ -804,19 +748,34 @@ final class Sunburst3DNSView: NSView, MTKViewDelegate {
         float c = cos(u.rotation), s = sin(u.rotation);
         float3 q = float3(p.x * c - p.y * s, p.x * s + p.y * c, p.z);
         float3 n = v.normal.xyz;
-        float3 nn = float3(n.x * c - n.y * s, n.x * s + n.y * c, n.z);
+        float isSphere = v.position.w < -0.5 ? 1.0 : 0.0;
+        // The cake turns, but the sphere is lit from a fixed side, so its normals stay put.
+        float3 nn = isSphere > 0.5 ? n : float3(n.x * c - n.y * s, n.x * s + n.y * c, n.z);
         Out o;
         o.position = u.viewProjection * float4(q, 1.0);
         o.normal = nn;
         o.color = v.color.rgb;
         o.hot = max(hot, chosen * 0.8);
         o.height = p.z;
+        o.sphere = isSphere;
         return o;
     }
 
     fragment float4 cakeFragment(Out in [[stage_in]], constant U &u [[buffer(1)]]) {
         float3 n = normalize(in.normal);
         float3 light = normalize(float3(-0.45, -0.55, 0.85));
+        if (in.sphere > 0.5) {
+            // A glossy sphere: wrapped diffuse, a tight specular highlight, a cool rim, and colour that drifts
+            // from electric blue on top to violet underneath.
+            float3 view = normalize(float3(0.0, -0.6, 0.8));
+            float diff = max(dot(n, light), 0.0);
+            float3 base = mix(float3(0.34, 0.18, 1.0), float3(0.06, 0.62, 1.0), saturate(n.z * 0.6 + 0.55));
+            float3 col = base * (0.42 + 0.78 * diff);
+            float spec = pow(max(dot(n, normalize(light + view)), 0.0), 70.0);
+            float fres = pow(1.0 - max(dot(n, view), 0.0), 3.0);
+            col += spec * float3(1.0) + fres * float3(0.30, 0.75, 1.0) * 0.7;
+            return float4(col, 1.0);
+        }
         float diffuse = max(dot(n, light), 0.0);
         float top = step(0.9, n.z);
         // Tops catch the light; walls stay a little darker so the steps read.
