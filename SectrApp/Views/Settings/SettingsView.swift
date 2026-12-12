@@ -73,6 +73,17 @@ private struct AppearanceSettings: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
+            Section("Theme") {
+                Picker("Appearance", selection: $model.appearanceMode) {
+                    ForEach(AppearanceMode.allCases, id: \.self) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                Text(model.appearanceMode.explanation)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
             Section("Background") {
                 Toggle("Sky that follows the time of day", isOn: $sky)
                 Toggle("Snow in winter", isOn: $snow)
@@ -83,12 +94,14 @@ private struct AppearanceSettings: View {
             }
         }
         .formStyle(.grouped)
+        // Three sections with notes: tall enough to show them all without scrolling.
+        .frame(height: 540)
     }
 
     private var chartExplanation: String {
         switch model.chartMode {
-        case .orbs: "The folder as an orb, with its biggest items around it. Click an orb to open it, the centre to go back."
-        case .sunburst: "Rings of folders in 3D, the biggest standing tallest. Click a block to open it, the middle to go back."
+        case .orbs: "The folder as an orb, with its biggest items around it. Click an orb to select it, double-click to open it, click the centre to go back."
+        case .sunburst: "Rings of folders in 3D, the biggest standing tallest. Click a block to select it, double-click to open it, click the middle to go back."
         case .treemap: "Rectangles sized by how much space each item takes."
         }
     }

@@ -16,6 +16,9 @@ public struct TreemapCanvasView: View {
     public let onSelect: (NodeRef) -> Void
     public let onDrillDown: (NodeRef) -> Void
     public let onStage: (NodeRef) -> Void
+    public let onExplain: (NodeRef) -> Void
+    /// The item picked with a single click; it gets a ring and shows in the inspector.
+    public let selectedRef: NodeRef?
 
     @State private var hoverState = TreemapHoverState()
 
@@ -26,7 +29,9 @@ public struct TreemapCanvasView: View {
         showLogicalSizes: Bool,
         onSelect: @escaping (NodeRef) -> Void,
         onDrillDown: @escaping (NodeRef) -> Void,
-        onStage: @escaping (NodeRef) -> Void
+        onStage: @escaping (NodeRef) -> Void,
+        onExplain: @escaping (NodeRef) -> Void = { _ in },
+        selectedRef: NodeRef? = nil
     ) {
         self.tree = tree
         self.zoomRoot = zoomRoot
@@ -35,6 +40,8 @@ public struct TreemapCanvasView: View {
         self.onSelect = onSelect
         self.onDrillDown = onDrillDown
         self.onStage = onStage
+        self.onExplain = onExplain
+        self.selectedRef = selectedRef
     }
 
     public var body: some View {
@@ -52,6 +59,19 @@ public struct TreemapCanvasView: View {
                     .equatable()
                     .id(zoomRoot)
 
+                // The selected item keeps a steady ring, so "this is what the inspector is describing" is
+                // visible even when the pointer has moved on.
+                Canvas { context, _ in
+                    guard let selectedRef, selectedRef != zoomRoot,
+                          let item = layout.rects.first(where: { $0.ref == selectedRef }) else { return }
+                    let ring = item.rect.insetBy(dx: -1, dy: -1)
+                    let path = RoundedRectangle(cornerRadius: 4).path(in: ring)
+                    context.fill(path, with: .color(Color.white.opacity(0.10)))
+                    context.stroke(path, with: .color(Color.black.opacity(0.55)), lineWidth: 4.5)
+                    context.stroke(path, with: .color(Color.white), lineWidth: 2.5)
+                }
+                .allowsHitTesting(false)
+
                 Canvas { context, _ in
                     guard let hovered = hoverState.hoveredRect else { return }
                     let popped = hovered.rect.insetBy(dx: -1.5, dy: -1.5)
@@ -68,16 +88,17 @@ public struct TreemapCanvasView: View {
                         Text(String(format: "%.1f%%", hovered.shareOfRoot * 100))
                             .foregroundStyle(.secondary)
                     }
-                    .font(.system(size: 11))
+                    .font(.system(size: 12))
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
                     .padding(12)
                     .transition(.opacity)
                     .allowsHitTesting(false)
                 }
             }
             .contentShape(Rectangle())
+            .onChange(of: zoomRoot) { hoverState.hoveredRect = nil }
             .onContinuousHover { phase in
                 switch phase {
                 case .active(let pt):
@@ -93,24 +114,35 @@ public struct TreemapCanvasView: View {
                     }
                 }
             }
+            // One click selects, right away; a double click opens the folder.
             .onTapGesture { pt in
-                if let hit = layout.hitTest(point: pt), let ref = hit.ref {
-                    if hit.isDirectory {
+                if let hit = layout.hitTest(point: pt), let ref = hit.ref { onSelect(ref) }
+            }
+            .simultaneousGesture(
+                SpatialTapGesture(count: 2).onEnded { tap in
+                    if let hit = layout.hitTest(point: tap.location), let ref = hit.ref, hit.isDirectory {
                         onDrillDown(ref)
-                    } else {
-                        onSelect(ref)
                     }
                 }
-            }
+            )
             .contextMenu {
                 if let hit = hoverState.hoveredRect, let ref = hit.ref {
-                    if hit.isDirectory { Button("Zoom In") { onDrillDown(ref) } }
                     // Virtual slices (system space, summary remainders) aren't on disk.
-                    if tree.node(at: ref)?.isVirtual == false {
+                    let onDisk = tree.node(at: ref)?.isVirtual == false
+                    if onDisk {
+                        Button("What Is This?") { onExplain(ref) }
+                        Divider()
+                    }
+                    if hit.isDirectory { Button("Zoom In") { onDrillDown(ref) } }
+                    if onDisk {
                         Button("Add to Review List") { onStage(ref) }
                             .disabled(tree.metadata.isSummary)
+                        Divider()
                         Button("Reveal in Finder") {
                             FileActions.revealInFinder(path: tree.fullDiskPath(for: ref))
+                        }
+                        Button("Copy Path") {
+                            FileActions.copyToPasteboard(tree.displayPath(for: ref))
                         }
                     }
                 }
@@ -147,6 +179,7 @@ private struct TreemapBaseLayerView: View, Equatable {
 private struct TreemapAnimatedCanvas: View, @MainActor Animatable {
     let layout: TreemapLayout
     var progress: Double
+    @Environment(\.colorScheme) private var colorScheme
 
     var animatableData: Double {
         get { progress }
@@ -154,6 +187,7 @@ private struct TreemapAnimatedCanvas: View, @MainActor Animatable {
     }
 
     var body: some View {
+        let isDarkScheme = colorScheme == .dark
         Canvas { context, _ in
             let p = max(0.0, min(1.0, progress))
             let totalCount = max(1, layout.rects.count)
@@ -180,8 +214,9 @@ private struct TreemapAnimatedCanvas: View, @MainActor Animatable {
                     if scaledRect.width >= 54 && tileP > 0.45 {
                         let textAlpha = min(1.0, (tileP - 0.45) * 1.8)
                         let headerText = Text("\(item.name)  \(SizeFormatter.string(fromBytes: item.size))")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.95 * textAlpha))
+                            .font(.system(size: 11, weight: .semibold))
+                            // Container headers sit on a pale tint in a light window, so they need dark text.
+                            .foregroundStyle((isDarkScheme ? Color.white : Color.black).opacity(0.9 * textAlpha))
                         let headerRect = CGRect(
                             x: scaledRect.minX + 5,
                             y: scaledRect.minY + 2,
@@ -197,7 +232,7 @@ private struct TreemapAnimatedCanvas: View, @MainActor Animatable {
                     if scaledRect.width >= 68 && scaledRect.height >= 32 && tileP > 0.5 {
                         let textAlpha = (tileP - 0.5) * 2.0
                         let text = Text("\(item.name)\n\(SizeFormatter.string(fromBytes: item.size))")
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(.white.opacity(0.94 * textAlpha))
                         context.draw(
                             text,

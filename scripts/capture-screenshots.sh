@@ -13,7 +13,7 @@ RUN="$ROOT/.claude/skills/run-sectr/scripts/run.sh"
 OUT="$ROOT/assets/screenshots"
 WINDOW_TOOL="$ROOT/build/tools/sectr-window"
 PREFS="$HOME/Library/Preferences/com.olixstudios.Sectr"
-DEMO_ARGS=(--demo -SectrSkyHour 22 -sectr.appearance.snow NO -sectr.itemList.visible NO)
+DEMO_ARGS=(--demo -SectrSkyHour 22 -sectr.appearance.mode Dark -sectr.appearance.snow NO -sectr.itemList.visible NO)
 mkdir -p "$OUT"
 
 saved_style=$(defaults read "$PREFS" sectr.chart.style 2>/dev/null || echo "Orbs")
@@ -66,6 +66,11 @@ osascript -e 'tell application "System Events" to key code 53' >/dev/null   # cl
 launch -SectrDemoExplain /Users/alex/.ollama/models
 menu "Orbs"
 sleep 6                                  # let the explanation finish
+# Click empty chart space (bottom middle of the window) so keyboard focus isn't left on the search field,
+# which would draw a focus ring in the capture.
+read -r _ _ _ WX WY <<< "$("$WINDOW_TOOL" "$PID" | head -1)"
+"$ROOT/build/tools/sectr-pointer" click $((WX + 640)) $((WY + 740))
+sleep 1
 shot what-is-this
 
 # Restore the chart style the demo run changed, and quit the demo.

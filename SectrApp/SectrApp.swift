@@ -38,6 +38,11 @@ struct SectrApp: App {
                 .keyboardShortcut("r", modifiers: [.command])
                 .disabled(model.isScanning)
             }
+            CommandGroup(replacing: .help) {
+                Button("Replay Introduction") { model.helpSheet = .intro }
+                Button("Keyboard Shortcuts") { model.helpSheet = .shortcuts }
+                Button("What Do the Colors Mean?") { model.helpSheet = .colors }
+            }
             CommandGroup(after: .pasteboard) {
                 Divider()
                 Button("Move Review List to Trash…") {
@@ -60,6 +65,12 @@ struct SectrApp: App {
                     }
                     .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: [.command])
                 }
+                Divider()
+                Button("Enclosing Folder") {
+                    model.stepUp()
+                }
+                .keyboardShortcut(.upArrow, modifiers: [.command])
+                .disabled(model.breadcrumbs.count <= 1 || model.activeTab != .explorer)
                 Divider()
                 // Chart style also lives in Settings ▸ Appearance; these are the shortcuts.
                 ForEach(Array(ChartViewMode.allCases.enumerated()), id: \.element) { index, mode in

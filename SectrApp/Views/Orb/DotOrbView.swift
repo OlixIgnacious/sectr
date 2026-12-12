@@ -69,6 +69,8 @@ struct DotOrbView: NSViewRepresentable {
 /// An MTKView that stops rendering while its window is hidden or fully covered.
 final class DotOrbMTKView: MTKView {
     var onVisibilityChange: ((Bool) -> Void)?
+    /// Light/Dark changed (macOS or Settings ▸ Theme), so anything drawn per appearance must redraw.
+    var onAppearanceChange: (() -> Void)?
     private weak var observedWindow: NSWindow?
 
     override func viewDidMoveToWindow() {
@@ -82,6 +84,11 @@ final class DotOrbMTKView: MTKView {
         NotificationCenter.default.addObserver(self, selector: #selector(occlusionChanged),
                                                name: NSWindow.didChangeOcclusionStateNotification, object: window)
         onVisibilityChange?(window.occlusionState.contains(.visible))
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        onAppearanceChange?()
     }
 
     @objc private func occlusionChanged(_ note: Notification) {

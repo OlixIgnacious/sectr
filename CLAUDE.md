@@ -4,7 +4,7 @@ Native macOS disk analyzer. SwiftUI + AppKit + Metal app (`SectrApp/`) on top of
 
 ## Build, test, run
 
-- Core tests: `swift test` (65 tests; one opt-in suite needs `SECTR_E2E_TRASH=1` because it moves a real file to the Trash and back).
+- Core tests: `swift test` (one opt-in suite needs `SECTR_E2E_TRASH=1` because it moves a real file to the Trash and back).
 - App: two schemes, **Sectr** (direct, not sandboxed) and **Sectr App Store** (`APP_STORE` flag, sandboxed, security-scoped bookmarks). Always build both after changing app code:
   ```
   xcodebuild -project Sectr.xcodeproj -scheme Sectr -configuration Release -destination 'platform=macOS' \
@@ -23,9 +23,11 @@ Native macOS disk analyzer. SwiftUI + AppKit + Metal app (`SectrApp/`) on top of
 - `AppModel` (`SectrApp/State`) is the `@Observable @MainActor` hub. Settings live in `AppModel.Settings` (UserDefaults keys `sectr.*`); the Settings window is `Views/Settings/SettingsView.swift`.
 - **No auto refresh.** `AppModel.watchesFileChanges = false`: the tree changes only on scan, rescan, Refresh This Folder, Move to Trash / Put Back (in-tree moves via `TreeRefresher.moveEdits`, no rescan) or evict. Sectr rescans the last location **once at launch** (`rescanAtLaunch`, can be turned off in Settings). There is no daily background scan any more.
 - Charts: `ChartViewMode` = Orbs (`Views/Orb`, Metal), Sunburst (`Sunburst3DView`, Metal 3D), Treemap. `ChartColorMode` = By Folder / By Age / By Status (grey palettes are out). The Storage page keeps it light: the breadcrumb and a compact icon switcher for chart style; colors and size measure live in Settings. Overview first, details one click away (Dev & AI Bloat tiles, Growth Diff charts), because long scrolling lists tire people who aren't developers.
+- Chart interaction (all three styles): hover previews, **single click selects** (`model.selectedRef`, ring on the item, described by `InspectorPanelView` at the top of the item panel), **double click or Open drills**, Esc clears the selection and then steps up (`model.escape()`), Cmd-Up always steps up. Don't make a single click navigate.
+- Appearance: `AppModel.appearanceMode` (Auto/Light/Dark, key `sectr.appearance.mode`) sets `NSApp.appearance`; Auto follows macOS. Anything text-weight that is colored (growth, shrink, attention) must come from the adaptive tokens (`sectrAttention/Growth/Shrink/Safe/Cloud`, built with `Color.sectrAdaptive(dark:light:)` in `GlassCompat.swift`), since plain orange, teal, green and cyan fail contrast on a light window. Audit light mode with `-sectr.appearance.mode Light -SectrSkyHour 13|22` (argument-domain overrides do not touch saved settings; never click View ▸ chart style in a test copy, it saves).
 - Background: `Views/Sky/SkyView.swift` (day/night sky, stars, winter snow).
 - Liquid Glass: always go through `Views/Glass/GlassCompat.swift` (`sectrGlass`, `sectrGlassID`, `sectrGlassButton`, `SectrGlassContainer`), which falls back to materials on macOS 15. Glass is for controls floating over content, not for content; nearby glass shares one container.
-- Type and color tokens are in the same file: `Font.sectrDisplay/Hero/ValueLarge/Title/Value/Caption` (caption is 11 pt; the system's 10 pt captions are too small) and `Color.sectrAttention/Growth/Shrink/Cloud`. Growth is orange with ▲ and a + sign, shrink is teal (not green, for red-green color blindness): never color alone. Use the tokens instead of ad-hoc sizes and colors.
+- Type and color tokens are in the same file: `Font.sectrDisplay/Hero/ValueLarge/Title/Value/Caption` (caption is 12 pt; the system's 10 pt captions are too small) and `Color.sectrAttention/Growth/Shrink/Cloud`. Growth is orange with ▲ and a + sign, shrink is teal (not green, for red-green color blindness): never color alone. Use the tokens instead of ad-hoc sizes and colors.
 - Reduce Motion: SwiftUI views read `@Environment(\.accessibilityReduceMotion)` (live); AppKit/Metal views check `NSWorkspace.shared.accessibilityDisplayShouldReduceMotion`.
 
 ## Metal conventions
@@ -49,7 +51,7 @@ Native macOS disk analyzer. SwiftUI + AppKit + Metal app (`SectrApp/`) on top of
 ## Safety rules (App Store relevant)
 
 - Nothing is deleted without the Review List and the Move to Trash confirmation; `DeletionGuard` is checked when staging and again before trashing.
-- `--demo` replaces this Mac with an invented one (`DemoDisk` in SectrCore, user "alex"): a temporary scan history seeded with four weeks, an invented disk capacity, `/Users/alex` treated as home, and no scanning, Trash, Ollama or CLI cleanup. Use it for anything published (README, App Store): `scripts/capture-screenshots.sh` retakes `assets/screenshots/` from it. Never publish captures of the owner's real scan.
+- `--demo` replaces this Mac with an invented one (`DemoDisk` in SectrCore, user "alex"): a temporary scan history seeded with four weeks, an invented disk capacity, `/Users/alex` treated as home, and no scanning, Trash, Ollama or CLI cleanup. Use it for anything published (README, App Store): `scripts/capture-screenshots.sh` retakes `assets/screenshots/` from it, and `scripts/capture-hero-gif.sh` records the README's hero GIF (window-only recording, about 5 MB). Never publish captures of the owner's real scan.
 - The test build is ad-hoc signed and has **no Full Disk Access**. Launching it normally runs the launch rescan and **saves a limited scan into the owner's history** (`~/Library/Application Support/Sectr/snapshots.sqlite`). Launch test copies with `--no-launch-scan`. Dev-only arguments: `--no-launch-scan`, `--demo`, `-SectrDemoExplain <path>` (with `--demo`), `-SectrSkyHour <0–24>`.
 - Temporary test hooks (fake data, env-var triggers) must be marked `TEMP-…` and removed before committing; grep for `TEMP-` first.
 

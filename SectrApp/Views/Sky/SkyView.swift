@@ -141,6 +141,11 @@ final class SkyDriver: NSObject, MTKViewDelegate {
             self.isVisible = visible
             self.configure(view)
         }
+        view.onAppearanceChange = { [weak self, weak view] in
+            guard let self, let view else { return }
+            self.configure(view)
+            view.needsDisplay = true      // a still sky (Reduce Motion, paused) must redraw now, not at the next minute
+        }
         // The time of day moves slowly: look again every minute (and redraw the still sky).
         minuteTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {

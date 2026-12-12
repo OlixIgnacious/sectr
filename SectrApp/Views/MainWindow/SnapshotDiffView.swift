@@ -75,15 +75,19 @@ public struct SnapshotDiffView: View {
         return VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .top, spacing: 20) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(report.map { "Since \($0.baseline.timestamp.formatted(date: .abbreviated, time: .shortened))" } ?? "Pick two scans")
+                    Text(report.map { rangeText($0) } ?? "Pick two scans")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Image(systemName: delta > 0 ? "arrow.up.right" : delta < 0 ? "arrow.down.right" : "equal")
                             .font(.system(size: 26, weight: .bold))
-                        Text(delta == 0 ? "No change" : SizeFormatter.signedString(fromDelta: delta))
-                            .font(.sectrDisplay.monospacedDigit())
-                            .contentTransition(.numericText())
+                        if delta == 0 {
+                            Text("No change")
+                                .font(.sectrDisplay.monospacedDigit())
+                        } else {
+                            CountUp(target: Double(delta)) { SizeFormatter.signedString(fromDelta: Int64($0.rounded())) }
+                                .font(.sectrDisplay.monospacedDigit())
+                        }
                     }
                     .foregroundStyle(delta > 0 ? Color.sectrGrowth : delta < 0 ? Color.sectrShrink : Color.primary)
                     Text("\(grew) folder\(grew == 1 ? "" : "s") grew · \(shrank) shrank or went away")
@@ -95,9 +99,33 @@ public struct SnapshotDiffView: View {
             }
             historyChart
                 .frame(height: 120)
+            if let caption = historyCaption {
+                Text(caption)
+                    .font(.sectrCaption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(22)
         .sectrGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+    }
+
+    /// "Between 4 Dec and 11 Dec (7 days)": the headline is about these two scans, nothing wider.
+    private func rangeText(_ report: SnapshotDiffReport) -> String {
+        let from = report.baseline.timestamp, to = report.current.timestamp
+        let days = max(1, Int((to.timeIntervalSince(from) / 86_400).rounded()))
+        let f = Date.FormatStyle(date: .abbreviated, time: .omitted)
+        return "Between \(from.formatted(f)) and \(to.formatted(f)) · \(days) day\(days == 1 ? "" : "s")"
+    }
+
+    /// The chart spans every recorded scan while the headline spans two of them; say so.
+    private var historyCaption: String? {
+        let root = model.storedScans.first { $0.id == currentID }?.rootPath
+        let points = model.storedScans.filter { root == nil || $0.rootPath == root }.sorted { $0.timestamp < $1.timestamp }
+        guard let first = points.first, let last = points.last, points.count > 2 else { return nil }
+        let change = Int64(clamping: last.totalAllocated) &- Int64(clamping: first.totalAllocated)
+        let span = max(1, Int((last.timestamp.timeIntervalSince(first.timestamp) / 86_400).rounded()))
+        return "The line is the total size at every scan (\(SizeFormatter.signedString(fromDelta: change)) over \(span) day\(span == 1 ? "" : "s")). The headline counts only the two highlighted scans."
     }
 
     /// "From [scan] to [scan]": menus that compare as soon as a scan is picked.
@@ -133,9 +161,15 @@ public struct SnapshotDiffView: View {
         let points = model.storedScans
             .filter { root == nil || $0.rootPath == root }
             .sorted { $0.timestamp < $1.timestamp }
+        let sizes = points.map { Double($0.totalAllocated) / 1e9 }
+        let low = sizes.min() ?? 0, high = sizes.max() ?? 1
+        let pad = max(0.5, (high - low) * 0.5)
+        let floor = max(0, low - pad)
         return Chart {
             ForEach(points) { scan in
-                AreaMark(x: .value("Scan", scan.timestamp), y: .value("Size", Double(scan.totalAllocated) / 1e9))
+                AreaMark(x: .value("Scan", scan.timestamp),
+                         yStart: .value("Floor", floor),
+                         yEnd: .value("Size", Double(scan.totalAllocated) / 1e9))
                     .foregroundStyle(.linearGradient(colors: [Color.accentColor.opacity(0.35), Color.accentColor.opacity(0.02)],
                                                      startPoint: .top, endPoint: .bottom))
                     .interpolationMethod(.monotone)
@@ -157,7 +191,12 @@ public struct SnapshotDiffView: View {
         .chartYAxis {
             AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { value in
                 AxisGridLine().foregroundStyle(Color.primary.opacity(0.08))
-                AxisValueLabel { if let gb = value.as(Double.self) { Text("\(Int(gb)) GB") } }
+                AxisValueLabel {
+                    if let gb = value.as(Double.self) {
+                        // A narrow range puts ticks between whole GB; show a decimal then, so no two lines share a label.
+                        Text(high + pad - floor < 4 ? String(format: "%.1f GB", gb) : "\(Int(gb.rounded())) GB")
+                    }
+                }
             }
         }
         .chartXAxis {
@@ -165,7 +204,7 @@ public struct SnapshotDiffView: View {
                 AxisValueLabel(format: .dateTime.day().month(.abbreviated))
             }
         }
-        .chartYScale(domain: .automatic(includesZero: false))
+        .chartYScale(domain: floor ... (high + pad))
         .accessibilityLabel("Total size over \(points.count) scans")
     }
 
@@ -214,14 +253,19 @@ public struct SnapshotDiffView: View {
 
     /// The folders that explain the change: biggest first, skipping a folder when one inside it
     /// accounts for most of its change (so Users › you › Documents shows once, as Documents).
-    private func leaders(growth: Bool, limit: Int = 6) -> [SnapshotDiffEntry] {
+    private func leaders(growth: Bool, limit: Int = 5) -> [SnapshotDiffEntry] {
         let all = (model.diffReport?.entries ?? []).filter { $0.isGrowth == growth && $0.sortMagnitude > 0 }
         var picked: [SnapshotDiffEntry] = []
         for entry in all.sorted(by: { $0.sortMagnitude > $1.sortMagnitude }) {
             let prefix = entry.relativePath.hasSuffix("/") ? entry.relativePath : entry.relativePath + "/"
-            let explainedByChild = all.contains {
-                $0.relativePath.hasPrefix(prefix) && Double($0.sortMagnitude) >= Double(entry.sortMagnitude) * 0.7
+            let inside = all.filter { $0.relativePath.hasPrefix(prefix) }
+            // The deepest changed folders inside this one; if together they account for most of it,
+            // they are the story and this folder is just their sum.
+            let deepest = inside.filter { a in
+                !inside.contains { $0.relativePath != a.relativePath && $0.relativePath.hasPrefix(a.relativePath + "/") }
             }
+            let covered = deepest.reduce(0.0) { $0 + Double($1.sortMagnitude) }
+            let explainedByChild = covered >= Double(entry.sortMagnitude) * 0.7
             if !explainedByChild { picked.append(entry) }
             if picked.count == limit { break }
         }
@@ -270,10 +314,10 @@ public struct SnapshotDiffView: View {
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 120)
             } else {
-                let largest = Double(max(1, entries.map(\.sortMagnitude).max() ?? 1))
-                VStack(alignment: .leading, spacing: 11) {
-                    ForEach(entries) { entry in
-                        VStack(alignment: .leading, spacing: 4) {
+                let extent = Double(max(1, entries.map { max($0.baselineBytes ?? 0, $0.currentBytes ?? 0, $0.sortMagnitude) }.max() ?? 1))
+                VStack(alignment: .leading, spacing: 13) {
+                    ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                        VStack(alignment: .leading, spacing: 5) {
                             HStack(alignment: .firstTextBaseline) {
                                 Text((entry.relativePath as NSString).lastPathComponent)
                                     .font(.callout.weight(.medium))
@@ -281,17 +325,13 @@ public struct SnapshotDiffView: View {
                                     .truncationMode(.middle)
                                 Spacer(minLength: 8)
                                 Text(deltaText(entry))
-                                    .font(.callout.monospacedDigit())
+                                    .font(.callout.weight(.semibold).monospacedDigit())
                                     .foregroundStyle(color)
                             }
-                            GeometryReader { geo in
-                                ZStack(alignment: .leading) {
-                                    Capsule().fill(Color.primary.opacity(0.07))
-                                    Capsule().fill(color.gradient)
-                                        .frame(width: max(5, geo.size.width * Double(entry.sortMagnitude) / largest))
-                                }
-                            }
-                            .frame(height: 7)
+                            ChangeBar(entry: entry, extent: extent, color: color, order: index)
+                            Text(beforeAfter(entry))
+                                .font(.sectrCaption.monospacedDigit())
+                                .foregroundStyle(.secondary)
                         }
                         .help(entry.relativePath)
                         .contextMenu {
@@ -303,7 +343,7 @@ public struct SnapshotDiffView: View {
             }
         }
         .padding(18)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .sectrGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 
@@ -477,5 +517,61 @@ public struct SnapshotDiffView: View {
         guard let b = baselineID, let c = currentID, b != c else { return }
         showAll = false
         model.computeDiff(baselineID: b, currentID: c)
+    }
+}
+
+
+/// One row's change drawn against what the folder was: the grey part is the size both scans share,
+/// the colored part is what was added (or, for a shrink, the ghost of what went away). The numbers
+/// beside it say the same, so the fill is never the only signal.
+private struct ChangeBar: View {
+    let entry: SnapshotDiffEntry
+    let extent: Double
+    let color: Color
+    let order: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var grown = false
+
+    /// (shared size, size that changed) in bytes.
+    private var split: (Double, Double) {
+        if let before = entry.baselineBytes, let after = entry.currentBytes {
+            let kept = Double(min(before, after))
+            return (kept, Double(max(before, after)) - kept)
+        }
+        return (0, Double(entry.sortMagnitude))
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let width = geo.size.width
+            let (kept, change) = split
+            let keptWidth = width * kept / extent
+            let changeWidth = max(5, width * change / extent)
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.primary.opacity(0.06))
+                HStack(spacing: 0) {
+                    Rectangle().fill(Color.primary.opacity(0.26)).frame(width: keptWidth)
+                    Rectangle()
+                        .fill(entry.isGrowth ? AnyShapeStyle(color.gradient) : AnyShapeStyle(color.opacity(0.35)))
+                        .frame(width: changeWidth)
+                        .overlay(alignment: .leading) {
+                            // The edge between "was" and "now" stays visible.
+                            Rectangle().fill(.white.opacity(0.55)).frame(width: 1)
+                                .opacity(keptWidth > 0 ? 1 : 0)
+                        }
+                }
+                .frame(width: min(width, keptWidth + changeWidth), alignment: .leading)
+                .clipShape(Capsule())
+                .mask(alignment: .leading) {
+                    Rectangle().frame(width: (reduceMotion || grown) ? width : 0)
+                }
+            }
+        }
+        .frame(height: 8)
+        .onAppear {
+            guard !reduceMotion else { grown = true; return }
+            withAnimation(.spring(duration: 0.8, bounce: 0.1).delay(0.1 + Double(order) * 0.07)) { grown = true }
+        }
+        .accessibilityHidden(true)
     }
 }

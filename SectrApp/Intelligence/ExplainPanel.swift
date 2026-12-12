@@ -161,8 +161,8 @@ struct ExplainPanel: View {
 
     private func verdictView(_ verdict: KnownLocation.Verdict, reason: String?) -> some View {
         let (title, symbol, color): (String, String, Color) = switch verdict {
-        case .regenerates: ("Rebuilt when needed", "arrow.clockwise.circle.fill", .green)
-        case .reviewFirst: ("Check before removing", "exclamationmark.circle.fill", .orange)
+        case .regenerates: ("Rebuilt when needed", "arrow.clockwise.circle.fill", Color.sectrSafe)
+        case .reviewFirst: ("Check before removing", "exclamationmark.circle.fill", Color.sectrAttention)
         case .keep: ("Keep", "lock.circle.fill", .blue)
         }
         return VStack(alignment: .leading, spacing: 3) {

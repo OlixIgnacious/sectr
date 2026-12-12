@@ -1,0 +1,39 @@
+name: Build
+
+# Tests SectrCore and builds both app schemes (unsigned) on the same runner image the release uses,
+# so a pull request finds out about toolchain problems before a release tag does. Publishes nothing.
+
+on:
+  pull_request:
+  push:
+    branches: [develop, main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show Xcode and SDK
+        run: |
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-version
+
+      - name: Run SectrCore unit tests
+        run: swift test
+
+      - name: Build Sectr
+        run: |
+          xcodebuild -project Sectr.xcodeproj -scheme Sectr -configuration Release \
+            -destination 'platform=macOS' -derivedDataPath /tmp/sectr-derived \
+            CODE_SIGNING_ALLOWED=NO build
+
+      - name: Build Sectr App Store
+        run: |
+          xcodebuild -project Sectr.xcodeproj -scheme "Sectr App Store" -configuration Release \
+            -destination 'platform=macOS' -derivedDataPath /tmp/sectr-derived \
+            CODE_SIGNING_ALLOWED=NO build
