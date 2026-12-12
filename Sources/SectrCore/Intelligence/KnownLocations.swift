@@ -47,16 +47,20 @@ public enum KnownLocations {
         let name = (path as NSString).lastPathComponent
         let ext = (name as NSString).pathExtension.lowercased()
 
-        // Relative to the home folder ("Library/Caches/…"), or nil outside it.
-        let inHome: String? = {
-            if path == home { return "" }
-            guard path.hasPrefix(home + "/") else { return nil }
-            return String(path.dropFirst(home.count + 1))
+        // Relative to a home folder ("Library/Caches/…"), or nil outside any. It is this account's home, or
+        // another account's (/Users/<name>), or one on another disk (a backup or an external drive).
+        let (inHome, isOtherHome): (String?, Bool) = {
+            if path == home { return ("", false) }
+            if path.hasPrefix(home + "/") { return (String(path.dropFirst(home.count + 1)), false) }
+            if let other = otherHomeRoot(of: path) {
+                return (path == other ? "" : String(path.dropFirst(other.count + 1)), true)
+            }
+            return (nil, false)
         }()
         let homeParts = inHome.map { $0.split(separator: "/").map(String.init) } ?? []
 
         // 1. Well-known places in the home folder (before kinds: "com.utmapp.UTM" is a container, not a .utm VM).
-        if let rel = inHome, let found = matchInHome(rel: rel, parts: homeParts, appName: appName) { return found }
+        if let rel = inHome, let found = matchInHome(rel: rel, parts: homeParts, appName: appName, otherAccount: isOtherHome) { return found }
 
         // 2. Kinds of item, wherever they are.
         if let byKind = matchByKind(name: name, ext: ext, isDirectory: isDirectory) { return byKind }
@@ -93,7 +97,7 @@ public enum KnownLocations {
         case (_, "xcarchive"):
             return KnownLocation(note: "An archived app build, kept so crash reports from that version can be read. Old archives you no longer support can go.",
                                  verdict: .reviewFirst, createdBy: "Xcode")
-        case (_, "dmg"), (_, "pkg") where !isDirectory:
+        case (_, "dmg") where !isDirectory, (_, "pkg") where !isDirectory:
             return KnownLocation(note: "A disk image or installer package. Once the app is installed it is usually no longer needed, and it can be downloaded again.",
                                  verdict: .reviewFirst)
         case (_, "ipsw"):
@@ -104,9 +108,22 @@ public enum KnownLocations {
         }
     }
 
-    private static func matchInHome(rel: String, parts: [String], appName: AppLookup) -> KnownLocation? {
+    /// The home folder at the start of `path` when it belongs to another account: /Users/<name>, or the same
+    /// shape on another disk (/Volumes/<disk>/Users/<name>). The shared folder is not a home.
+    private static func otherHomeRoot(of path: String) -> String? {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        var depth = 0
+        if parts.first == "Users" { depth = 1 } else if parts.count >= 3, parts[0] == "Volumes", parts[2] == "Users" { depth = 3 }
+        guard depth > 0, parts.count > depth, parts[depth] != "Shared", !parts[depth].hasPrefix(".") else { return nil }
+        return "/" + parts[0...depth].joined(separator: "/")
+    }
+
+    private static func matchInHome(rel: String, parts: [String], appName: AppLookup, otherAccount: Bool = false) -> KnownLocation? {
         if rel.isEmpty {
-            return KnownLocation(note: "Your home folder: your documents, settings and app data.", verdict: .keep)
+            return KnownLocation(note: otherAccount
+                                 ? "Another account's home folder: its documents, settings and app data. It isn't yours to clean up from here."
+                                 : "Your home folder: your documents, settings and app data.",
+                                 verdict: .keep)
         }
         // Exact locations first.
         switch rel {
@@ -148,6 +165,28 @@ public enum KnownLocations {
             return KnownLocation(note: "Ollama's downloaded local AI models. Removing one means downloading it again to use it; ollama rm removes a model cleanly.", verdict: .regenerates, createdBy: "Ollama")
         case ".cache/huggingface", ".cache/huggingface/hub":
             return KnownLocation(note: "Models and datasets downloaded by Hugging Face tools. They download again when a project next needs them.", verdict: .regenerates, createdBy: "Hugging Face libraries")
+        case "Library/Application Support/MobileSync", "Library/Application Support/MobileSync/Backup":
+            return KnownLocation(note: "Backups of iPhones and iPads made from this Mac. If a backup is the only copy of a device's data, deleting it can't be undone; to remove one, use Finder ▸ Manage Backups.",
+                                 verdict: .reviewFirst, createdBy: "Finder")
+        case ".cache/go-build", "Library/Caches/go-build":
+            return KnownLocation(note: "Go's build cache. It is rebuilt on the next build.", verdict: .regenerates, createdBy: "Go")
+        case "go/pkg/mod":
+            return KnownLocation(note: "Go modules downloaded for your projects. They're fetched again when needed.", verdict: .regenerates, createdBy: "Go")
+        case ".yarn/berry/cache", "Library/Caches/Yarn":
+            return KnownLocation(note: "Yarn's download cache. Packages are fetched again when needed.", verdict: .regenerates, createdBy: "Yarn")
+        case ".bun/install/cache":
+            return KnownLocation(note: "Bun's download cache. Packages are fetched again when needed.", verdict: .regenerates, createdBy: "Bun")
+        case ".pub-cache":
+            return KnownLocation(note: "Dart and Flutter packages downloaded for your projects. They're fetched again when needed.", verdict: .regenerates, createdBy: "Dart and Flutter")
+        case ".nuget/packages":
+            return KnownLocation(note: "NuGet packages downloaded for .NET projects. They're restored when you next build.", verdict: .regenerates, createdBy: "NuGet")
+        case ".conda/pkgs", "miniconda3/pkgs", "anaconda3/pkgs", "miniforge3/pkgs":
+            return KnownLocation(note: "Conda's package cache. Packages are downloaded again when an environment needs them.", verdict: .regenerates, createdBy: "Conda")
+        case "Library/Caches/JetBrains":
+            return KnownLocation(note: "Indexes and caches of JetBrains IDEs. They're rebuilt the next time you open a project.", verdict: .regenerates, createdBy: "JetBrains")
+        case ".m2/repository":
+            return KnownLocation(note: "Maven's local repository: downloaded libraries, and anything you built with mvn install, which may exist nowhere else. Check before removing.",
+                                 verdict: .reviewFirst, createdBy: "Maven")
         case ".npm", ".pnpm-store":
             return KnownLocation(note: "The package manager's download cache. Packages are fetched again when needed.", verdict: .regenerates, createdBy: rel == ".npm" ? "npm" : "pnpm")
         case ".gradle/caches":
@@ -206,6 +245,14 @@ public enum KnownLocations {
             return KnownLocation(note: "Optional command-line software, usually Homebrew on Apple silicon. Remove packages with brew uninstall, not the Finder.", verdict: .keep, createdBy: "Homebrew")
         case "/usr", "/usr/local":
             return KnownLocation(note: "Unix tools and libraries. /usr/local is where Homebrew lived on Intel Macs and where some installers put tools.", verdict: .keep)
+        case "/Library/Caches":
+            return KnownLocation(note: "Caches shared by everyone on this Mac. They're rebuilt when needed.", verdict: .regenerates, createdBy: "macOS and installed apps")
+        case "/Library/Logs":
+            return KnownLocation(note: "Diagnostic logs from macOS and installed apps. Safe to remove, though they help when troubleshooting.", verdict: .regenerates, createdBy: "macOS and installed apps")
+        case "/Library/Updates":
+            return KnownLocation(note: "Software updates macOS has downloaded. macOS removes them when they're no longer needed.", verdict: .keep, createdBy: "macOS")
+        case "/Users/Shared":
+            return KnownLocation(note: "A folder everyone who uses this Mac can reach. What's inside belongs to whoever put it there.", verdict: .reviewFirst, createdBy: "macOS")
         case "/private/var/vm", "/var/vm":
             return KnownLocation(note: "macOS swap and sleep image files. macOS manages their size itself.", verdict: .keep, createdBy: "macOS")
         case "/private/var/folders", "/var/folders":
@@ -227,6 +274,10 @@ public enum KnownLocations {
         }
         if isInside("/System") {
             return KnownLocation(note: "Part of macOS itself, on the sealed system volume. It can't and shouldn't be removed.", verdict: .keep, createdBy: "macOS")
+        }
+        if path.hasPrefix("/Applications/Install macOS "), path.hasSuffix(".app"), !path.dropFirst("/Applications/".count).contains("/") {
+            return KnownLocation(note: "A macOS installer you downloaded. Once you've installed (or no longer need) that version it can go, and it can be downloaded again from Apple.",
+                                 verdict: .regenerates, createdBy: "macOS")
         }
         if path.hasPrefix("/Applications/"), path.hasSuffix(".app") {
             return KnownLocation(note: "An installed app. Move it to the Trash to remove it; its settings and data in your Library stay behind.", verdict: .reviewFirst)

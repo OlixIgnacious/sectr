@@ -398,6 +398,40 @@ public enum DevBloatScanner {
             )
         }
 
+        // More package-manager and tool caches. Each is a cache the tool refills on demand, found under any
+        // account's home folder (the match is on the path's tail, not on whose Mac it is).
+        let moreCaches: [(suffixes: [String], rule: String)] = [
+            (["/go/pkg/mod"], "Go Module Cache"),
+            (["/.cache/go-build", "/Library/Caches/go-build"], "Go Build Cache"),
+            (["/Library/Caches/Yarn", "/.yarn/berry/cache"], "Yarn Cache"),
+            (["/.bun/install/cache"], "Bun Cache"),
+            (["/Library/Caches/deno"], "Deno Cache"),
+            (["/.pub-cache"], "Dart & Flutter Package Cache"),
+            (["/.nuget/packages"], ".NET NuGet Cache"),
+            (["/.conda/pkgs", "/miniconda3/pkgs", "/anaconda3/pkgs", "/miniforge3/pkgs"], "Conda Package Cache"),
+            (["/Library/Caches/JetBrains"], "JetBrains IDE Caches")
+        ]
+        for cache in moreCaches where cache.suffixes.contains(where: { displayPath.hasSuffix($0) }) {
+            return DevBloatFinding(
+                ref: ref, name: name, displayPath: displayPath, diskPath: diskPath,
+                allocatedSize: size, modTime: modTime,
+                category: .packageManagers, safetyTier: .safeCache,
+                ruleName: cache.rule,
+                action: .trash
+            )
+        }
+        // Maven's local repository also holds artifacts built with `mvn install` that exist nowhere else, so it is
+        // a "check first", not a safe cache.
+        if displayPath.hasSuffix("/.m2/repository") {
+            return DevBloatFinding(
+                ref: ref, name: name, displayPath: displayPath, diskPath: diskPath,
+                allocatedSize: size, modTime: modTime,
+                category: .packageManagers, safetyTier: .caution,
+                ruleName: "Maven Local Repository",
+                action: .trash
+            )
+        }
+
         // 4. Containers
         if displayPath.hasSuffix("/Library/Containers/com.docker.docker/Data") {
             let dockerPath = resolveToolPath(candidates: [
