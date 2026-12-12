@@ -7,6 +7,8 @@ public struct DevBloatView: View {
     /// The category opened from the overview; nil shows the overview.
     @State private var openCategory: BloatCategory?
     @State private var showExcluded: Bool = false
+    @State private var hoveredCategory: BloatCategory?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pendingCLIItem: (title: String, executable: String, args: [String], displayCmd: String, note: String)?
     @State private var pendingOllamaDelete: OllamaModelEntry?
 
@@ -132,23 +134,30 @@ public struct DevBloatView: View {
 
         return HStack(alignment: .center, spacing: 26) {
             CategoryRing(segments: totals.map { (Double($0.bytes), categoryColor($0.category)) },
-                         label: SizeFormatter.string(fromBytes: model.totalReclaimableBloatBytes))
+                         total: model.totalReclaimableBloatBytes)
                 .frame(width: 132, height: 132)
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Reclaimable developer & AI space")
+                    Text("Found in developer & AI space")
                         .font(.callout)
                         .foregroundStyle(.secondary)
-                    Text(SizeFormatter.string(fromBytes: model.totalReclaimableBloatBytes))
+                    CountUp(target: Double(model.totalReclaimableBloatBytes)) { SizeFormatter.string(fromBytes: UInt64(max(0, $0))) }
                         .font(.sectrDisplay.monospacedDigit())
-                        .contentTransition(.numericText())
-                    Text(safeBytes > 0
-                         ? "\(nonExcluded.count) items · \(SizeFormatter.string(fromBytes: safeBytes)) is cache that rebuilds itself"
-                         : "\(nonExcluded.count) items")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+                    if safeBytes > 0 {
+                        // The number people can act on right now leads; the rest needs a look first.
+                        Text("\(SizeFormatter.string(fromBytes: safeBytes)) is safe to clear now")
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(Color.sectrShrink)
+                        Text("\(nonExcluded.count) items · the rest needs a look first")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("\(nonExcluded.count) items · each needs a look first")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 // Legend: each category with its share.
@@ -214,15 +223,24 @@ public struct DevBloatView: View {
 
     private var categoryGrid: some View {
         let nonExcluded = model.devBloatFindings.filter { !$0.excludedByDefault }
-        return LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 14)], spacing: 14) {
-            ForEach(BloatCategory.allCases) { category in
-                let items = nonExcluded.filter { $0.category == category }
-                if !items.isEmpty { categoryTile(category, items: items) }
+        let tiles: [(BloatCategory, [DevBloatFinding])] = BloatCategory.allCases.compactMap { category in
+            let items = nonExcluded.filter { $0.category == category }
+            return items.isEmpty ? nil : (category, items)
+        }
+        // Rows of up to three; a short last row stretches so the grid never ends with a hole.
+        let rows = stride(from: 0, to: tiles.count, by: 3).map { Array(tiles[$0 ..< min($0 + 3, tiles.count)]) }
+        return VStack(spacing: 14) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, row in
+                HStack(alignment: .top, spacing: 14) {
+                    ForEach(Array(row.enumerated()), id: \.element.0) { col, tile in
+                        categoryTile(tile.0, items: tile.1, order: rowIndex * 3 + col)
+                    }
+                }
             }
         }
     }
 
-    private func categoryTile(_ category: BloatCategory, items: [DevBloatFinding]) -> some View {
+    private func categoryTile(_ category: BloatCategory, items: [DevBloatFinding], order: Int) -> some View {
         let total = items.reduce(0 as UInt64) { $0 &+ $1.allocatedSize }
         let share = Double(total) / Double(max(1, model.totalReclaimableBloatBytes))
         let biggest = items.max { $0.allocatedSize < $1.allocatedSize }
@@ -248,16 +266,24 @@ public struct DevBloatView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(category.rawValue)
                         .font(.headline)
-                    Text(SizeFormatter.string(fromBytes: total))
-                        .font(.sectrHero.monospacedDigit())
-                }
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.primary.opacity(0.08))
-                        Capsule().fill(color).frame(width: max(5, geo.size.width * min(1, share)))
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(SizeFormatter.string(fromBytes: total))
+                            .font(.sectrHero.monospacedDigit())
+                        Text("\(Int((share * 100).rounded())) %")
+                            .font(.sectrCaption.weight(.semibold).monospacedDigit())
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(color.opacity(0.18), in: Capsule())
+                            .help("Share of everything reclaimable here")
                     }
                 }
-                .frame(height: 6)
+                SafetyStrip(
+                    safe: items.filter { $0.safetyTier == .safeCache }.reduce(0 as UInt64) { $0 &+ $1.allocatedSize },
+                    review: items.filter { $0.safetyTier == .projectArtifact }.reduce(0 as UInt64) { $0 &+ $1.allocatedSize },
+                    caution: items.filter { $0.safetyTier == .caution }.reduce(0 as UInt64) { $0 &+ $1.allocatedSize },
+                    color: color,
+                    order: order
+                )
                 Text(tileSummary(count: items.count, safe: safe, biggest: biggest))
                     .font(.sectrCaption)
                     .foregroundStyle(.secondary)
@@ -270,6 +296,12 @@ public struct DevBloatView: View {
         }
         .buttonStyle(.plain)
         .sectrGlass(interactive: true, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .scaleEffect(hoveredCategory == category && !reduceMotion ? 1.015 : 1)
+        .shadow(color: .black.opacity(hoveredCategory == category ? 0.28 : 0), radius: 14, y: 6)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: hoveredCategory)
+        .onHover { inside in
+            if inside { hoveredCategory = category } else if hoveredCategory == category { hoveredCategory = nil }
+        }
         .accessibilityLabel("\(category.rawValue), \(SizeFormatter.string(fromBytes: total)), \(items.count) items")
         .accessibilityHint("Shows the items")
     }
@@ -388,10 +420,10 @@ public struct DevBloatView: View {
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 1)
                                 .background(
-                                    finding.isStale30Days ? Color.orange.opacity(0.15) : Color.secondary.opacity(0.12),
+                                    finding.isStale30Days ? Color.sectrAttention.opacity(0.15) : Color.secondary.opacity(0.12),
                                     in: Capsule()
                                 )
-                                .foregroundStyle(finding.isStale30Days ? .orange : .secondary)
+                                .foregroundStyle(finding.isStale30Days ? Color.sectrAttention : .secondary)
                         }
 
                         if finding.excludedByDefault {
@@ -613,36 +645,61 @@ public struct DevBloatView: View {
 /// A ring split by category, with the total in the middle.
 private struct CategoryRing: View {
     let segments: [(Double, Color)]
-    let label: String
+    let total: UInt64
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var sweep: Double = 0
 
     var body: some View {
         ZStack {
-            Canvas { context, size in
-                let total = max(segments.reduce(0) { $0 + $1.0 }, 1)
-                let lineWidth: CGFloat = 16
-                let radius = min(size.width, size.height) / 2 - lineWidth / 2
-                let centre = CGPoint(x: size.width / 2, y: size.height / 2)
-                let track = Path { $0.addArc(center: centre, radius: radius, startAngle: .zero, endAngle: .degrees(360), clockwise: false) }
-                context.stroke(track, with: .color(.primary.opacity(0.08)), lineWidth: lineWidth)
-                let gap = segments.count > 1 ? 2.5 : 0
-                var start = -90.0
-                for (value, color) in segments {
-                    let sweep = value / total * 360
-                    guard sweep > gap else { start += sweep; continue }
-                    let arc = Path {
-                        $0.addArc(center: centre, radius: radius, startAngle: .degrees(start + gap / 2),
-                                  endAngle: .degrees(start + sweep - gap / 2), clockwise: false)
-                    }
-                    context.stroke(arc, with: .color(color), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
-                    start += sweep
-                }
-            }
+            RingCanvas(segments: segments, progress: reduceMotion ? 1 : sweep)
             VStack(spacing: 0) {
-                Text(label)
+                CountUp(target: Double(total)) { SizeFormatter.string(fromBytes: UInt64(max(0, $0))) }
                     .font(.sectrTitle.monospacedDigit())
                 Text("reclaimable")
                     .font(.sectrCaption)
                     .foregroundStyle(.secondary)
+            }
+        }
+        // The ring draws itself once, clockwise from the top.
+        .onAppear {
+            guard !reduceMotion else { sweep = 1; return }
+            withAnimation(.easeInOut(duration: 1.0).delay(0.1)) { sweep = 1 }
+        }
+    }
+}
+
+/// The ring itself, drawn up to `progress` of a full turn so it can sweep in.
+private struct RingCanvas: View, @MainActor Animatable {
+    let segments: [(Double, Color)]
+    var progress: Double
+
+    var animatableData: Double {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    var body: some View {
+        Canvas { context, size in
+            let total = max(segments.reduce(0) { $0 + $1.0 }, 1)
+            let lineWidth: CGFloat = 16
+            let radius = min(size.width, size.height) / 2 - lineWidth / 2
+            let centre = CGPoint(x: size.width / 2, y: size.height / 2)
+            let track = Path { $0.addArc(center: centre, radius: radius, startAngle: .zero, endAngle: .degrees(360), clockwise: false) }
+            context.stroke(track, with: .color(.primary.opacity(0.08)), lineWidth: lineWidth)
+            let gap = segments.count > 1 ? 2.5 : 0
+            let limit = -90.0 + 360.0 * max(0, min(1, progress))
+            var start = -90.0
+            for (value, color) in segments {
+                let sweep = value / total * 360
+                defer { start += sweep }
+                guard sweep > gap, start < limit else { continue }
+                let end = min(start + sweep - gap / 2, limit)
+                guard end > start + gap / 2 else { continue }
+                let arc = Path {
+                    $0.addArc(center: centre, radius: radius, startAngle: .degrees(start + gap / 2),
+                              endAngle: .degrees(end), clockwise: false)
+                }
+                context.stroke(arc, with: .color(color), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
             }
         }
     }
@@ -669,5 +726,67 @@ private struct FlowLegend: View {
             }
             .font(.sectrCaption)
         }
+    }
+}
+
+
+/// What a tile is made of, by how safe it is to remove: a cache that rebuilds itself, something to
+/// look at first, and things to be careful with. Text under the bar says the same in words, so
+/// color and fill are never the only signal.
+private struct SafetyStrip: View {
+    let safe: UInt64
+    let review: UInt64
+    let caution: UInt64
+    let color: Color
+    let order: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var grown = false
+
+    private var segments: [(label: String, bytes: UInt64, opacity: Double)] {
+        [("safe", safe, 1.0), ("check first", review, 0.7), ("careful", caution, 0.4)]
+            .filter { $0.1 > 0 }
+            .map { (label: $0.0, bytes: $0.1, opacity: $0.2) }
+    }
+
+    var body: some View {
+        let parts = segments
+        let total = Double(max(1, parts.reduce(0 as UInt64) { $0 &+ $1.bytes }))
+        VStack(alignment: .leading, spacing: 6) {
+            GeometryReader { geo in
+                let gaps = CGFloat(max(0, parts.count - 1)) * 2
+                HStack(spacing: 2) {
+                    ForEach(parts, id: \.label) { part in
+                        Capsule()
+                            .fill(color.opacity(part.opacity))
+                            .frame(width: max(6, (geo.size.width - gaps) * Double(part.bytes) / total))
+                    }
+                }
+                .frame(width: geo.size.width, alignment: .leading)
+                // Grows out from the left edge when the tile appears, tile by tile.
+                .mask(alignment: .leading) {
+                    Rectangle().frame(width: (reduceMotion || grown) ? geo.size.width : 0)
+                }
+            }
+            .frame(height: 8)
+            .background(Capsule().fill(Color.primary.opacity(0.06)))
+            HStack(spacing: 10) {
+                ForEach(parts, id: \.label) { part in
+                    HStack(spacing: 4) {
+                        Circle().fill(color.opacity(part.opacity)).frame(width: 6, height: 6)
+                        Text("\(SizeFormatter.string(fromBytes: part.bytes)) \(part.label)")
+                            .font(.sectrCaption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
+        }
+        .onAppear {
+            guard !reduceMotion else { grown = true; return }
+            withAnimation(.spring(duration: 0.9, bounce: 0.12).delay(0.12 + Double(order) * 0.09)) { grown = true }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(parts.map { "\(SizeFormatter.string(fromBytes: $0.bytes)) \($0.label)" }.joined(separator: ", "))
     }
 }

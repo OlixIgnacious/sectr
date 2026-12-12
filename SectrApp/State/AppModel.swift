@@ -21,6 +21,29 @@ public enum WorkspaceTab: String, CaseIterable, Sendable {
     }
 }
 
+/// Whether Sectr follows macOS or stays light or dark. The sky behind the charts follows this too.
+public enum AppearanceMode: String, CaseIterable, Sendable {
+    case auto = "Auto"
+    case light = "Light"
+    case dark = "Dark"
+
+    var explanation: String {
+        switch self {
+        case .auto: "Follows your Mac's appearance setting."
+        case .light: "Always light, with a daytime sky."
+        case .dark: "Always dark, with a night sky."
+        }
+    }
+
+    var nsAppearance: NSAppearance? {
+        switch self {
+        case .auto: nil
+        case .light: NSAppearance(named: .aqua)
+        case .dark: NSAppearance(named: .darkAqua)
+        }
+    }
+}
+
 public enum ChartColorMode: String, CaseIterable, Sendable {
     /// Each top-level folder its own colour; everything inside it shares that colour.
     case folders = "By Folder"
@@ -32,8 +55,8 @@ public enum ChartColorMode: String, CaseIterable, Sendable {
     var explanation: String {
         switch self {
         case .folders: "Each top-level folder gets its own color, shared by everything inside it."
-        case .age: "Recently changed items are bright; things untouched for a long time fade."
-        case .status: "Shows cloud-only, compressed, protected and developer-cache items."
+        case .age: "Amber for what changed this week, cooling through green and blue to indigo for things untouched for years."
+        case .status: "Marks cloud-only, protected, compressed and duplicate items; everything else stays a calm blue-grey."
         }
     }
 }
@@ -87,6 +110,27 @@ public final class AppModel {
     public var colorMode: ChartColorMode = Settings.colorMode {
         didSet { UserDefaults.standard.set(colorMode.rawValue, forKey: Settings.Key.colorMode) }
     }
+    /// The Help sheet on screen (introduction, shortcuts, colors), if any.
+    public var helpSheet: HelpSheet?
+    /// Shows the introduction once on a fresh install.
+    public func presentIntroIfDue() {
+        // Settings.isFreshInstall is read in init, so a key written later can't change the answer.
+        guard Settings.introIsDue(isDemo: Self.isDemo) else { return }
+        UserDefaults.standard.set(true, forKey: Settings.Key.introSeen)
+        helpSheet = .intro
+    }
+    public var appearanceMode: AppearanceMode = Settings.appearanceMode {
+        didSet {
+            UserDefaults.standard.set(appearanceMode.rawValue, forKey: Settings.Key.appearanceMode)
+            applyAppearance()
+        }
+    }
+    /// Sets the app-wide appearance; nil follows macOS. Called when the window appears and on change.
+    public func applyAppearance() {
+        // The screenshot runner picks its own appearance; Auto must not undo it.
+        guard !CommandLine.arguments.contains("--capture-views") else { return }
+        NSApp.appearance = appearanceMode.nsAppearance
+    }
     public var chartMode: ChartViewMode = Settings.chartMode {
         didSet { UserDefaults.standard.set(chartMode.rawValue, forKey: Settings.Key.chartMode) }
     }
@@ -104,11 +148,32 @@ public final class AppModel {
             public static let rescanAtLaunch = "sectr.rescanAtLaunch"
             public static let sky = "sectr.appearance.sky"
             public static let snow = "sectr.appearance.snow"
+            public static let appearanceMode = "sectr.appearance.mode"
+            public static let introSeen = "sectr.intro.seen"
             public static let appleIntelligence = "sectr.intelligence.enabled"
         }
 
         static var colorMode: ChartColorMode {
             UserDefaults.standard.string(forKey: Key.colorMode).flatMap(ChartColorMode.init(rawValue:)) ?? .folders
+        }
+        /// The first-run introduction is for fresh installs only. Anyone who already has Sectr preferences
+        /// (or a saved window) is an existing user and never sees it, except from Help ▸ Replay Introduction.
+        /// The demo Mac skips it so published captures stay clean; `-sectr.intro.seen NO` forces it for testing.
+        static func introIsDue(isDemo: Bool) -> Bool {
+            let defaults = UserDefaults.standard
+            if defaults.object(forKey: Key.introSeen) != nil { return !defaults.bool(forKey: Key.introSeen) }
+            return !isDemo && isFreshInstall
+        }
+
+        /// Decided once, when `AppModel` is created and before any window exists, from Sectr's own keys
+        /// only. (A saved window frame can be written before the first window appears, so it can't tell
+        /// a new install from an old one.) Reading this never writes anything.
+        static let isFreshInstall: Bool = {
+            let domain = Bundle.main.bundleIdentifier.flatMap { UserDefaults.standard.persistentDomain(forName: $0) } ?? [:]
+            return !domain.keys.contains { $0.hasPrefix("sectr.") }
+        }()
+        static var appearanceMode: AppearanceMode {
+            UserDefaults.standard.string(forKey: Key.appearanceMode).flatMap(AppearanceMode.init(rawValue:)) ?? .auto
         }
         static var chartMode: ChartViewMode {
             UserDefaults.standard.string(forKey: Key.chartMode).flatMap(ChartViewMode.init(rawValue:)) ?? .orbs
@@ -174,6 +239,8 @@ public final class AppModel {
     public var isConfirmingTrash: Bool = false
     /// The most recent Trash action, kept so it can be put back.
     public private(set) var lastTrashedItems: [TrashedItem] = []
+    /// The banner text that belongs to the last Trash action; only that message offers Undo.
+    public private(set) var undoableMessage: String?
     public let bookmarks = SecurityScopedBookmarkManager()
 
     public var isAppStoreEdition: Bool {
@@ -246,6 +313,7 @@ public final class AppModel {
     }
 
     public init() {
+        _ = Settings.isFreshInstall   // decide first-run now, before anything can write a Sectr key
         if Self.isDemo { Permissions.homeDirectoryOverride = DemoDisk.home }
         #if APP_STORE
         DistributionProfile.configure(.appStore)
@@ -596,6 +664,15 @@ public final class AppModel {
         rebuildBreadcrumbs(to: ref)
     }
 
+    /// Esc: first let go of the selection, then step up a folder. Cmd-Up always steps up.
+    public func escape() {
+        if let selected = selectedRef, let zoom = zoomRoot, selected != zoom {
+            selectedRef = zoom
+        } else {
+            stepUp()
+        }
+    }
+
     public func stepUp() {
         guard breadcrumbs.count > 1 else { return }
         let target = breadcrumbs[breadcrumbs.count - 2]
@@ -665,10 +742,7 @@ public final class AppModel {
         }
         // Staging a parent replaces any of its children that were staged earlier.
         let replacedChildren = reviewItems.filter { Self.isPath($0.diskPath, inside: diskPath) }
-        if !replacedChildren.isEmpty {
-            reviewItems.removeAll { Self.isPath($0.diskPath, inside: diskPath) }
-            lastActionMessage = "Replaced \(replacedChildren.count) item(s) already inside \(tree.name(of: canon))."
-        }
+        reviewItems.removeAll { Self.isPath($0.diskPath, inside: diskPath) }
 
         reviewItems.append(
             ReviewItem(
@@ -680,7 +754,11 @@ public final class AppModel {
                 isDataless: node.isDataless || node.isDatalessDir
             )
         )
-        isReviewListExpanded = true
+        // The panel stays closed so it never covers what you are working on; the Review List capsule
+        // shows the new count and the status line says what was added.
+        lastActionMessage = replacedChildren.isEmpty
+            ? "Added \(tree.name(of: canon)) to the Review List."
+            : "Added \(tree.name(of: canon)) to the Review List, replacing \(replacedChildren.count) item(s) already inside it."
     }
 
     /// Stages by disk path, so a list that was refreshed (or a tree swap that changed refs)
@@ -754,6 +832,7 @@ public final class AppModel {
             reviewItems.removeAll { trashedSet.contains($0.diskPath) }
             devBloatFindings.removeAll { trashedSet.contains($0.diskPath) }
             lastActionMessage = result.advisoryMessage
+            undoableMessage = result.advisoryMessage
 
             // Move the trashed subtrees into ~/.Trash inside the tree (no rescan), or just drop
             // them when the Trash isn't part of the scan.
@@ -782,6 +861,7 @@ public final class AppModel {
                 lastActionMessage = "Put back \(result.restored.count) item(s)."
             } else {
                 lastTrashedItems = result.failed
+                undoableMessage = "Put back \(result.restored.count) item(s). \(result.failed.count) couldn't be moved back: open the Trash in Finder and use Put Back."
                 lastActionMessage = "Put back \(result.restored.count) item(s). \(result.failed.count) couldn't be moved back: open the Trash in Finder and use Put Back."
             }
         }
@@ -1199,9 +1279,12 @@ public final class AppModel {
         let safeItems = devBloatFindings.filter {
             !$0.excludedByDefault && $0.safetyTier == .safeCache && $0.action == .trash
         }
+        let before = reviewItems.count
         for item in safeItems {
             addToReviewList(diskPath: item.diskPath)
         }
+        let added = reviewItems.count - before
+        if added > 0 { lastActionMessage = "Added \(added) safe cache\(added == 1 ? "" : "s") to the Review List." }
     }
 
     public func removeOllamaModel(_ modelName: String) {

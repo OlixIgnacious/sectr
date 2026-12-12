@@ -36,11 +36,22 @@ public struct MainWorkspaceView: View {
         // Reduce Motion: panels and notices appear without sliding or scaling.
         .transaction { if reduceMotion { $0.animation = nil } }
         // FSEvents are watched only while this window is open.
-        .onAppear { model.setMainWindowVisible(true) }
+        .onAppear {
+            model.setMainWindowVisible(true)
+            model.applyAppearance()
+            model.presentIntroIfDue()
+        }
         .task { await watchDiskCapacity() }
         .onChange(of: model.isScanning) { refreshDiskCapacity() }
         .onChange(of: model.lastActionMessage) { refreshDiskCapacity() }
         .onDisappear { model.setMainWindowVisible(false) }
+        .sheet(item: $model.helpSheet) { sheet in
+            switch sheet {
+            case .intro: IntroSheet { model.helpSheet = nil }
+            case .shortcuts: ShortcutsSheet { model.helpSheet = nil }
+            case .colors: ColorsHelpSheet { model.helpSheet = nil }
+            }
+        }
         .sheet(isPresented: $model.isConfirmingTrash) {
             TrashConfirmationSheet(model: model)
         }
@@ -138,7 +149,7 @@ public struct MainWorkspaceView: View {
 
     // MARK: - Layout
 
-    /// The glass sidebar: the startup-disk orb above the sections of the app.
+    /// The glass sidebar: the sections of the app first, the startup disk as a compact card below.
     private var sidebar: some View {
         List(selection: tabSelection) {
             Section {
@@ -146,24 +157,31 @@ public struct MainWorkspaceView: View {
                     sidebarRow(tab)
                         .tag(tab)
                 }
+            } header: {
+                Text("Explore")
+                    .font(.sectrCaption.weight(.semibold))
+                    .textCase(.uppercase)
+                    .tracking(0.6)
             }
-        }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            diskOrbCard
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            HStack {
-                SettingsLink {
-                    Label("Settings", systemImage: "gearshape")
-                        .font(.callout)
+            VStack(spacing: 6) {
+                diskOrbCard
+                HStack {
+                    SettingsLink {
+                        Label("Settings", systemImage: "gearshape")
+                            .font(.callout)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .help("Chart style, colors, sizes and more (⌘,)")
+                    Spacer()
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .help("Chart style, colors, sizes and more (⌘,)")
-                Spacer()
+                .padding(.horizontal, 8)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+            .padding(.bottom, 12)
         }
     }
 
@@ -195,7 +213,12 @@ public struct MainWorkspaceView: View {
         }
     }
 
-    private var showsItemPanel: Bool { showsInspectorColumn && showsItemList }
+    /// Typing in the search field opens the list on its own: results have nowhere else to show.
+    private var isSearchActive: Bool {
+        !model.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var showsItemPanel: Bool { showsInspectorColumn && (showsItemList || isSearchActive) }
 
     private var detailColumn: some View {
         workspaceContent
@@ -206,8 +229,6 @@ public struct MainWorkspaceView: View {
                     SkyView(snow: allowsSnow).ignoresSafeArea()
                 }
             }
-            // Notices, status and the Review List float on glass over the bottom of the content.
-            .safeAreaInset(edge: .bottom, spacing: 0) { bottomDock }
             .overlay(alignment: .topTrailing) {
                 if explainer.isOpen {
                     ExplainPanel(
@@ -232,18 +253,30 @@ public struct MainWorkspaceView: View {
             .onChange(of: model.tree?.arenaID) { closeExplanation() }
             .overlay(alignment: .topTrailing) {
                 if showsItemPanel {
-                    SidebarListView(model: model)
-                        .scrollContentBackground(.hidden)
+                    VStack(spacing: 0) {
+                        // Search results need the room; otherwise the selection is described first.
+                        if !isSearchActive {
+                            InspectorPanelView(model: model)
+                            Divider()
+                        }
+                        SidebarListView(model: model)
+                            .scrollContentBackground(.hidden)
+                    }
                         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                         .frame(width: 340)
+                        // A more solid backing, so text stays readable over bright chart colors.
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
                         .sectrGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
                         .padding(.top, 52)
                         .padding(.trailing, 12)
-                        .padding(.bottom, 64)
+                        .padding(.bottom, 12)
                         .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
             .animation(.smooth(duration: 0.3), value: showsItemPanel)
+            // Notices, status and the Review List float on glass over the bottom of the content. This comes
+            // after the panels above, so they sit in the space left above the dock and never behind it.
+            .safeAreaInset(edge: .bottom, spacing: 0) { bottomDock }
     }
 
     @ViewBuilder
@@ -358,13 +391,16 @@ public struct MainWorkspaceView: View {
                 model.isReviewListExpanded = true
             } label: {
                 HStack(spacing: 7) {
+                    // Bounces when something is added, so staging is noticed without opening the panel.
                     Image(systemName: "tray.full.fill")
                         .foregroundStyle(.tint)
+                        .symbolEffect(.bounce, value: reduceMotion ? 0 : model.reviewItems.count)
                     Text("\(model.reviewItems.count) item\(model.reviewItems.count == 1 ? "" : "s")")
                         .fontWeight(.semibold)
                     Text(SizeFormatter.string(fromBytes: model.reviewTotalBytes))
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
+                        .contentTransition(.numericText())
                 }
                 .contentShape(Rectangle())
             }
@@ -402,6 +438,30 @@ public struct MainWorkspaceView: View {
 
     // MARK: - Chart controls (glass)
 
+    /// Colors can be changed from the chart itself, not only in Settings.
+    private var colorsMenu: some View {
+        Menu {
+            Picker("Colors", selection: $model.colorMode) {
+                ForEach(ChartColorMode.allCases, id: \.self) { mode in
+                    Text(mode.rawValue).tag(mode)
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            Label(model.colorMode.rawValue, systemImage: "paintpalette")
+                .font(.sectrCaption)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .fixedSize()
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .sectrGlass(interactive: true)
+        .help("Colors: \(model.colorMode.explanation)")
+        .accessibilityLabel("Colors, \(model.colorMode.rawValue)")
+    }
+
     /// Only where you are; chart style, colours and size measure live in Settings.
     private var chartControls: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -410,15 +470,19 @@ public struct MainWorkspaceView: View {
             Picker("Chart", selection: $model.chartMode) {
                 Image(systemName: "circle.hexagongrid").tag(ChartViewMode.orbs)
                     .accessibilityLabel("Orbs")
+                    .help("Orbs")
                 Image(systemName: "chart.pie").tag(ChartViewMode.sunburst)
                     .accessibilityLabel("Sunburst")
+                    .help("Sunburst")
                 Image(systemName: "square.grid.2x2").tag(ChartViewMode.treemap)
                     .accessibilityLabel("Treemap")
+                    .help("Treemap")
             }
             .pickerStyle(.segmented)
             .labelsHidden()
             .fixedSize()
             .help("Orbs, Sunburst or Treemap. More chart options are in Settings.")
+            colorsMenu
             if model.showLogicalSizes {
                 SettingsLink {
                     Label("Showing file sizes", systemImage: "doc.text.magnifyingglass")
@@ -514,7 +578,7 @@ public struct MainWorkspaceView: View {
                 if let waiting = model.scanPreflightMessage {
                     Label(waiting, systemImage: "lock.shield")
                         .font(.subheadline)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(Color.sectrAttention)
                     Text("Answer the macOS prompt to continue. Choosing \"Don't Allow\" skips that folder.")
                         .font(.sectrCaption)
                         .foregroundStyle(.secondary)
@@ -551,9 +615,11 @@ public struct MainWorkspaceView: View {
                             onSelect: { model.selectedRef = $0 },
                             onDrillDown: { model.drillDown(to: $0) },
                             onStepUp: { model.stepUp() },
+                            onEscape: { model.escape() },
                             onStage: { model.addToReviewList($0) },
                             onExplain: { model.explain($0) },
-                            canStepUp: model.breadcrumbs.count > 1
+                            canStepUp: model.breadcrumbs.count > 1,
+                            selectedRef: model.selectedRef
                         )
                     case .sunburst:
                         Sunburst3DView(
@@ -564,9 +630,11 @@ public struct MainWorkspaceView: View {
                             onSelect: { model.selectedRef = $0 },
                             onDrillDown: { model.drillDown(to: $0) },
                             onStepUp: { model.stepUp() },
+                            onEscape: { model.escape() },
                             onStage: { model.addToReviewList($0) },
                             onExplain: { model.explain($0) },
-                            canStepUp: model.breadcrumbs.count > 1
+                            canStepUp: model.breadcrumbs.count > 1,
+                            selectedRef: model.selectedRef
                         )
                     case .treemap:
                         TreemapCanvasView(
@@ -576,8 +644,15 @@ public struct MainWorkspaceView: View {
                             showLogicalSizes: model.showLogicalSizes,
                             onSelect: { model.selectedRef = $0 },
                             onDrillDown: { model.drillDown(to: $0) },
-                            onStage: { model.addToReviewList($0) }
+                            onStage: { model.addToReviewList($0) },
+                            onExplain: { model.explain($0) },
+                            selectedRef: model.selectedRef
                         )
+                        .focusable()
+                        .focusEffectDisabled()
+                        .onExitCommand { model.escape() }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Treemap of \(tree.name(of: zoomRoot)), \(tree.children(of: zoomRoot).count) items")
                     }
                 }
                 // Room for the floating controls; the chart itself stays plain content.
@@ -586,6 +661,18 @@ public struct MainWorkspaceView: View {
                 chartControls
                     .padding(.horizontal, 12)
                     .padding(.top, 10)
+
+                // What the colors mean, when they mean something.
+                if model.colorMode != .folders {
+                    ChartLegendView(mode: model.colorMode)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                        // Clear of the chart's own info card (bottom left) and the item list (right).
+                        .padding(.leading, 12)
+                        .padding(.bottom, 12)
+                        .padding(.trailing, showsItemPanel ? 12 + 340 + 10 : 12)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
             }
         } else {
             VStack(spacing: 14) {
@@ -641,27 +728,58 @@ public struct MainWorkspaceView: View {
 
     // MARK: - Orb
 
-    /// The orb at the top of the sidebar: how full the startup disk is, live.
+    @State private var showsDiskDetails = false
+
+    /// The startup disk in one compact card: a small live orb and the two numbers that matter.
+    /// Capacity detail is one click away.
     private var diskOrbCard: some View {
-        VStack(spacing: 4) {
-            DotOrbView(mood: orbMood, level: diskUsedFraction)
-                .frame(width: 132, height: 132)
-                .accessibilityHidden(true)
-            Text("Startup disk")
-                .font(.sectrCaption)
-                .foregroundStyle(.secondary)
-            if let cap = diskCapacity, let used = diskUsedFraction {
-                Text("\(Int((used * 100).rounded())) % used")
-                    .font(.title3.weight(.semibold).monospacedDigit())
-                Text("\(SizeFormatter.string(fromBytes: cap.availableBytes)) free of \(SizeFormatter.string(fromBytes: cap.totalBytes))")
-                    .font(.sectrCaption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+        Button {
+            showsDiskDetails.toggle()
+        } label: {
+            HStack(spacing: 12) {
+                DotOrbView(mood: orbMood, level: diskUsedFraction)
+                    .frame(width: 56, height: 56)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    if let cap = diskCapacity, let used = diskUsedFraction {
+                        Text("\(Int((used * 100).rounded())) % used")
+                            .font(.sectrValue.monospacedDigit())
+                        Text("\(SizeFormatter.string(fromBytes: cap.availableBytes)) free")
+                            .font(.sectrCaption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("Startup disk")
+                            .font(.sectrValue)
+                    }
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .sectrGlass(interactive: true, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .popover(isPresented: $showsDiskDetails, arrowEdge: .trailing) {
+            if let cap = diskCapacity {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Startup disk").font(.headline)
+                    Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
+                        detailRow("Capacity", SizeFormatter.string(fromBytes: cap.totalBytes))
+                        detailRow("Used", SizeFormatter.string(fromBytes: cap.usedBytes))
+                        detailRow("Available", SizeFormatter.string(fromBytes: cap.availableBytes))
+                    }
+                    .font(.callout)
+                    if let r = reconciliation { reconciliationBlock(r) }
+                }
+                .padding(16)
             }
         }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 4)
-        .padding(.bottom, 12)
-        .accessibilityElement(children: .combine)
+        .accessibilityLabel(diskUsageText ?? "Startup disk")
+        .accessibilityHint("Shows capacity details")
     }
 
     private var diskUsedFraction: Double? {
@@ -738,7 +856,7 @@ public struct MainWorkspaceView: View {
 
     private func actionFeedbackBanner(_ message: String) -> some View {
         toast("info.circle.fill", message) {
-            if !model.lastTrashedItems.isEmpty {
+            if !model.lastTrashedItems.isEmpty, message == model.undoableMessage {
                 Button("Undo") {
                     model.undoLastTrash()
                 }
@@ -814,6 +932,59 @@ public struct MainWorkspaceView: View {
         .sectrGlass()
     }
 
+    /// Used space on the disk against what this scan found, when both are comparable.
+    private var reconciliation: ScanReconciliation? {
+        guard let tree = model.tree, let cap = diskCapacity else { return nil }
+        let meta = tree.metadata
+        return ScanReconciliation.make(
+            usedBytes: cap.usedBytes,
+            scannedBytes: tree.allocatedSize(of: tree.rootRef),
+            isWholeVolumeScan: meta.isFullDataVolume,
+            isSummary: meta.isSummary,
+            purgeableBytes: meta.approximatePurgeableBytes ?? model.approximatePurgeableBytes,
+            localSnapshotCount: meta.localSnapshotCount,
+            inaccessibleCount: meta.inaccessibleCount,
+            fdaGranted: meta.fdaGranted
+        )
+    }
+
+    private func explanation(for possible: ScanReconciliation.Possible) -> String {
+        switch possible {
+        case .purgeable(let bytes): "about \(SizeFormatter.string(fromBytes: bytes)) macOS can give back when it needs room"
+        case .localSnapshots(let count): "\(count) local snapshot\(count == 1 ? "" : "s") still holding deleted files"
+        case .skippedFolders(let count): "\(count) folder\(count == 1 ? "" : "s") skipped without Full Disk Access"
+        case .systemProtected(let count): "\(count) folder\(count == 1 ? "" : "s") macOS protects itself"
+        }
+    }
+
+    /// "Why the disk says more than the chart", in the words of what was measured. Never claims a cause.
+    @ViewBuilder
+    private func reconciliationBlock(_ r: ScanReconciliation) -> some View {
+        Divider()
+        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
+            detailRow("Used on disk", SizeFormatter.string(fromBytes: r.usedOnDisk))
+            detailRow("Found by the scan", SizeFormatter.string(fromBytes: r.scanned))
+            detailRow("Not in the chart", SizeFormatter.string(fromBytes: r.notScanned), color: .sectrAttention)
+        }
+        .font(.callout)
+        VStack(alignment: .leading, spacing: 3) {
+            Text(r.possible.isEmpty
+                 ? "macOS keeps some space (system files, caches, snapshots) that a folder scan can't see."
+                 : "That gap may include:")
+                .font(.sectrCaption)
+                .foregroundStyle(.secondary)
+            ForEach(r.possible, id: \.self) { item in
+                Text("• " + explanation(for: item))
+                    .font(.sectrCaption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        // The popover inherits the status pill's one-line limit; this note needs to wrap.
+        .lineLimit(nil)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: 300, alignment: .leading)
+    }
+
     private func scanDetails(_ meta: SnapshotMetadata) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Scan details").font(.headline)
@@ -837,6 +1008,7 @@ public struct MainWorkspaceView: View {
                 }
             }
             .font(.callout)
+            if let r = reconciliation { reconciliationBlock(r) }
         }
         .padding(16)
         .frame(minWidth: 280)

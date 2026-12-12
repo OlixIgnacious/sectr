@@ -189,8 +189,9 @@ final class OrbFieldRenderer {
             if (graze < 0.82) return mix(d1, d2, (graze - 0.6) / 0.22);
             return mix(d2, d3, (graze - 0.82) / 0.18);
         }
-        float3 c0 = linearFromSRGB(float3(0x86, 0xA9, 0xE6) / 255.0), c1 = linearFromSRGB(float3(0x24, 0x59, 0xA8) / 255.0);
-        float3 c2 = linearFromSRGB(float3(0x3F, 0xB6, 0xFF) / 255.0), c3 = linearFromSRGB(float3(0xE4, 0xF6, 0xFF) / 255.0);
+        // On a light window every stop stays well below the background's brightness, so the edges don't vanish.
+        float3 c0 = linearFromSRGB(float3(0x5C, 0x82, 0xD6) / 255.0), c1 = linearFromSRGB(float3(0x1D, 0x4A, 0x9C) / 255.0);
+        float3 c2 = linearFromSRGB(float3(0x1A, 0x8C, 0xE6) / 255.0), c3 = linearFromSRGB(float3(0x2E, 0xA6, 0xF2) / 255.0);
         if (graze < 0.6) return mix(c0, c1, graze / 0.6);
         if (graze < 0.82) return mix(c1, c2, (graze - 0.6) / 0.22);
         return mix(c2, c3, (graze - 0.82) / 0.18);
@@ -217,7 +218,7 @@ final class OrbFieldRenderer {
         float3 color = dotColor(graze, O.dark);
         float alpha;
         if (O.glow > 0.5) { color = linearFromSRGB(float3(0x7F, 0xD3, 0xFF) / 255.0); alpha = clamp((0.22 - facing) / 0.22, 0.0, 1.0) * (O.dark > 0.5 ? 0.03 : 0.04); }
-        else { alpha = mix(0.16, 1.0, pow(graze, 0.8)) * mix(0.2, 1.0, pole) * mix(0.4, 1.0, front) * (O.dark > 0.5 ? 0.85 : 1.0)
+        else { alpha = mix(O.dark > 0.5 ? 0.16 : 0.3, 1.0, pow(graze, 0.8)) * mix(0.2, 1.0, pole) * mix(0.4, 1.0, front) * (O.dark > 0.5 ? 0.85 : 1.0)
                        * mix(1.0, 0.65, smoothstep(0.9, 1.0, graze)); }   // the outermost edge-on dots, toned down
         if (sector >= 0 && O.glow < 0.5) {
             bool hot = sector == O.hotSector;

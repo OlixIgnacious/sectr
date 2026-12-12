@@ -489,6 +489,41 @@ public enum ChartPalette {
         (0.88, 0.64, 0.88)  // Rose Magenta
     ]
 
+    private static func hex(_ value: UInt32, shade: Double = 1) -> Color {
+        Color(red: Double((value >> 16) & 0xFF) / 255 * shade, green: Double((value >> 8) & 0xFF) / 255 * shade,
+              blue: Double(value & 0xFF) / 255 * shade)
+    }
+
+    /// Bright amber for what changed lately, fading through green and blue to a deep indigo for
+    /// things untouched for years. One luminance step per bucket, so it also reads without hue.
+    public static func ageColor(_ bucket: AgeBucket, depth: Int = 0) -> Color {
+        let base: UInt32
+        switch bucket {
+        case .week: base = 0xFFB020
+        case .month: base = 0xF0D060
+        case .halfYear: base = 0x7FC8B0
+        case .year: base = 0x4A90A8
+        case .threeYears: base = 0x4A6FA5
+        case .older: base = 0x3D4F8F
+        case .unknown: base = 0x6B7280
+        }
+        // Deeper rings step darker (not more transparent: the 3D mesh drops alpha), so nested wedges stay apart.
+        return hex(base, shade: max(0.62, 1.0 - Double(depth) * 0.1))
+    }
+
+    public static func statusColor(_ category: StatusCategory, depth: Int = 0, siblingIndex: Int = 0) -> Color {
+        switch category {
+        case .cloudOnly: return hex(0x38BDF8)
+        case .protected: return hex(0xFF9F43)
+        case .compressed: return hex(0x34D399)
+        case .duplicate: return hex(0xA78BFA)
+        case .normal:
+            // Calm blue-grey, with a small step per ring and sibling so tiles stay distinct.
+            let lift = 0.0 - Double(depth) * 0.03 - Double(siblingIndex % 3) * 0.02
+            return Color(hue: 0.60, saturation: 0.22, brightness: max(0.30, 0.52 + lift))
+        }
+    }
+
     public static func color(
         depth: Int,
         siblingIndex: Int,
@@ -535,25 +570,11 @@ public enum ChartPalette {
 
         case .age:
             let now = UInt32(max(0, Date().timeIntervalSince1970))
-            let ageDays = modTime > 0 && now > modTime ? Double(now - modTime) / 86_400.0 : 365.0
-            let freshness = max(0.0, min(1.0, 1.0 - (log10(max(1.0, ageDays)) / 3.2)))
-            let hue = 0.56 - (1.0 - freshness) * 0.06
-            let sat = 0.25 + freshness * 0.52
-            let bri = 0.42 + freshness * 0.46 - Double(depth) * 0.04
-            return Color(hue: hue, saturation: sat, brightness: max(0.26, bri))
+            let bucket = AgeBucket.bucket(modTime: modTime, now: now)
+            return ageColor(bucket, depth: depth)
 
         case .status:
-            if flags.contains(.isDataless) || flags.contains(.isDatalessDir) {
-                return Color(hue: 0.54, saturation: 0.72, brightness: 0.85)
-            }
-            if flags.contains(.isInaccessible) {
-                return Color(hue: 0.08, saturation: 0.76, brightness: 0.85)
-            }
-            if flags.contains(.isCompressed) {
-                return Color(hue: 0.42, saturation: 0.58, brightness: 0.76)
-            }
-            let lum = max(0.32, 0.68 - Double(depth) * 0.07 - Double(siblingIndex % 3) * 0.04)
-            return Color(white: lum)
+            return statusColor(StatusCategory.category(flags: flags), depth: depth, siblingIndex: siblingIndex)
         }
     }
 }

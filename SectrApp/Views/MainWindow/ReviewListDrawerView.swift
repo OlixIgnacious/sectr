@@ -35,7 +35,7 @@ public struct ReviewListDrawerView: View {
             }
 
             if model.reviewItems.isEmpty {
-                Text("Right-click any file or folder in the chart or sidebar and choose \"Add to Review List\" to review before moving to Trash.")
+                Text("Nothing staged. Right-click an item in the chart or the list and choose \"Add to Review List\", or stage safe caches from Dev & AI Bloat. Nothing is moved until you confirm.")
                     .font(.sectrCaption)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 6)
