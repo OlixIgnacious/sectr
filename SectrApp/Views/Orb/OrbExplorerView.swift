@@ -348,6 +348,9 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
 
     private let metalView = MTKView(frame: .zero, device: MTLCreateSystemDefaultDevice())
     private let labelLayer = CALayer()
+    /// A ring of arcs around the centre orb, one per child, as long as its share: the folder's makeup at a glance.
+    private let compositionLayer = CALayer()
+    private var compositionArcs: [(layer: CAShapeLayer, from: Float, to: Float)] = []
     /// A steady ring around the selected child orb.
     private let ringLayer = CAShapeLayer()
     private var selectedRef: NodeRef?
@@ -381,6 +384,8 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
         metalView.delegate = self
         if let device = metalView.device { renderer = OrbFieldRenderer(device: device, pixelFormat: metalView.colorPixelFormat) }
         addSubview(metalView)
+        compositionLayer.actions = ["sublayers": NSNull()]
+        layer?.addSublayer(compositionLayer)
         layer?.addSublayer(labelLayer)
         ringLayer.fillColor = nil
         ringLayer.strokeColor = NSColor.white.cgColor
@@ -459,6 +464,7 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
         hot = -1
         hideCard()
         rebuildLabels()
+        rebuildComposition()
         wake()
     }
 
@@ -528,6 +534,7 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         labelLayer.frame = bounds
+        compositionLayer.frame = bounds
         if let parent { layOut(keeping: parent); rebuildLabels() }
         wake()
     }
@@ -594,6 +601,53 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
     }
 
     /// The ring around the selected child orb, following it as it drifts.
+    private func rebuildComposition() {
+        compositionLayer.sublayers = nil
+        compositionArcs = []
+        guard let folder else { return }
+        let total = Float(max(1, folder.children.reduce(UInt64(0)) { $0 &+ $1.size }))
+        func encode(_ v: Float) -> CGFloat { CGFloat(v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1 / 2.4) - 0.055) }
+        var cursor: Float = 0
+        for item in folder.children {
+            let span = Float(item.size) / total
+            let arc = CAShapeLayer()
+            arc.fillColor = nil
+            arc.lineCap = .butt
+            arc.lineWidth = 5
+            arc.strokeColor = NSColor(srgbRed: encode(item.color.x), green: encode(item.color.y), blue: encode(item.color.z), alpha: 1).cgColor
+            arc.actions = ["path": NSNull(), "hidden": NSNull(), "opacity": NSNull(), "lineWidth": NSNull()]
+            compositionLayer.addSublayer(arc)
+            compositionArcs.append((arc, cursor, cursor + span))
+            cursor += span
+        }
+    }
+
+    /// Keeps the ring around the centre orb, following it as it breathes and settles.
+    private func placeComposition() {
+        guard let parent, parent.alpha > 0.05, !compositionArcs.isEmpty else {
+            compositionLayer.isHidden = true
+            return
+        }
+        compositionLayer.isHidden = false
+        let radius = CGFloat(parent.r) + 9, cx = CGFloat(parent.sx), cy = CGFloat(parent.sy)
+        for (index, arc) in compositionArcs.enumerated() {
+            let gap = min(0.012, (arc.to - arc.from) * 0.3)
+            let a0 = Double(arc.from + gap / 2) * 2 * .pi, a1 = Double(arc.to - gap / 2) * 2 * .pi
+            guard a1 > a0 else { arc.layer.isHidden = true; continue }
+            arc.layer.isHidden = false
+            let path = CGMutablePath()
+            let steps = max(2, Int((a1 - a0) / (2 * .pi / 180)))
+            for step in 0 ... steps {
+                let phi = a0 + (a1 - a0) * Double(step) / Double(steps)        // 0 at the top, clockwise
+                let point = CGPoint(x: cx + radius * CGFloat(sin(phi)), y: cy - radius * CGFloat(cos(phi)))
+                if step == 0 { path.move(to: point) } else { path.addLine(to: point) }
+            }
+            arc.layer.path = path
+            arc.layer.lineWidth = hot == index ? 8 : 5
+            arc.layer.opacity = Float(parent.alpha) * ((hot >= 0 && hot != index) ? 0.45 : 1)
+        }
+    }
+
     private func placeRing() {
         guard let selectedRef,
               let orb = children.first(where: { $0.item?.ref == selectedRef && $0.delay <= 0 && $0.alpha > 0.3 }) else {
@@ -614,6 +668,7 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         placeRing()
+        placeComposition()
         let view = bounds.insetBy(dx: 4, dy: 4)
         let center = stageCenter
         var circles: [(CGPoint, CGFloat)] = []
