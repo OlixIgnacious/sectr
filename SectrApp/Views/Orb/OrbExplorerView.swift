@@ -351,6 +351,14 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
     /// A ring of arcs around the centre orb, one per child, as long as its share: the folder's makeup at a glance.
     private let compositionLayer = CALayer()
     private var compositionArcs: [(layer: CAShapeLayer, from: Float, to: Float)] = []
+    private var compositionColors: [NSColor] = []
+    /// The ring's extras: a faint track, a dotted outer ring turning the other way, and a comet circling the track.
+    private let trackLayer = CAShapeLayer()
+    private let tickLayer = CAShapeLayer()
+    private let cometLayer = CAShapeLayer()
+    /// How far the ring has turned (radians) and how much of it has drawn in (0...1) since the folder opened.
+    private var ringPhase: Double = 0
+    private var ringIntro: Double = 0
     /// A steady ring around the selected child orb.
     private let ringLayer = CAShapeLayer()
     private var selectedRef: NodeRef?
@@ -604,7 +612,26 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
     private func rebuildComposition() {
         compositionLayer.sublayers = nil
         compositionArcs = []
+        compositionColors = []
+        ringIntro = reduceMotion ? 1 : 0
         guard let folder else { return }
+        let none: [String: CAAction] = ["path": NSNull(), "hidden": NSNull(), "opacity": NSNull(), "lineWidth": NSNull(),
+                                        "position": NSNull(), "lineDashPhase": NSNull(), "shadowOpacity": NSNull()]
+
+        trackLayer.fillColor = nil
+        trackLayer.strokeColor = NSColor.white.withAlphaComponent(0.10).cgColor
+        trackLayer.lineWidth = 1
+        trackLayer.actions = none
+        compositionLayer.addSublayer(trackLayer)
+
+        tickLayer.fillColor = nil
+        tickLayer.strokeColor = NSColor.white.withAlphaComponent(0.32).cgColor
+        tickLayer.lineWidth = 2.5
+        tickLayer.lineCap = .round
+        tickLayer.lineDashPattern = [0.1, 9]
+        tickLayer.actions = none
+        compositionLayer.addSublayer(tickLayer)
+
         let total = Float(max(1, folder.children.reduce(UInt64(0)) { $0 &+ $1.size }))
         func encode(_ v: Float) -> CGFloat { CGFloat(v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1 / 2.4) - 0.055) }
         var cursor: Float = 0
@@ -612,14 +639,30 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
             let span = Float(item.size) / total
             let arc = CAShapeLayer()
             arc.fillColor = nil
-            arc.lineCap = .butt
+            arc.lineCap = .round
             arc.lineWidth = 6
-            arc.strokeColor = NSColor(srgbRed: encode(item.color.x), green: encode(item.color.y), blue: encode(item.color.z), alpha: 1).cgColor
-            arc.actions = ["path": NSNull(), "hidden": NSNull(), "opacity": NSNull(), "lineWidth": NSNull()]
+            let color = NSColor(srgbRed: encode(item.color.x), green: encode(item.color.y), blue: encode(item.color.z), alpha: 1)
+            arc.strokeColor = color.cgColor
+            compositionColors.append(color)
+            // A soft glow in the arc's own color, so the ring reads as light, not paint.
+            arc.shadowColor = color.cgColor
+            arc.shadowRadius = 7
+            arc.shadowOpacity = 0.9
+            arc.shadowOffset = .zero
+            arc.actions = none
             compositionLayer.addSublayer(arc)
             compositionArcs.append((arc, cursor, cursor + span))
             cursor += span
         }
+
+        cometLayer.path = CGPath(ellipseIn: CGRect(x: -3.5, y: -3.5, width: 7, height: 7), transform: nil)
+        cometLayer.fillColor = NSColor.white.cgColor
+        cometLayer.shadowColor = NSColor.white.cgColor
+        cometLayer.shadowRadius = 6
+        cometLayer.shadowOpacity = 1
+        cometLayer.shadowOffset = .zero
+        cometLayer.actions = none
+        compositionLayer.addSublayer(cometLayer)
     }
 
     /// Keeps the ring around the centre orb, following it as it breathes and settles.
@@ -629,11 +672,36 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
             return
         }
         compositionLayer.isHidden = false
-        let radius = CGFloat(parent.r) + 22, cx = CGFloat(parent.sx), cy = CGFloat(parent.sy)
+        let radius = CGFloat(parent.r) + 24, cx = CGFloat(parent.sx), cy = CGFloat(parent.sy)
+        let fade = Float(parent.alpha)
+        // The ring is the glowing part: a strong halo in each arc's own color, in Light as well as Dark (the orbs
+        // themselves stay crisp in Light; only the ring glows).
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let glow: Float = dark ? 1.0 : 0.85, glowRadius: CGFloat = dark ? 11 : 10
+        let ink = dark ? NSColor.white : NSColor(srgbRed: 0.12, green: 0.2, blue: 0.4, alpha: 1)
+        trackLayer.strokeColor = ink.withAlphaComponent(dark ? 0.10 : 0.16).cgColor
+        tickLayer.strokeColor = ink.withAlphaComponent(dark ? 0.32 : 0.34).cgColor
+        cometLayer.fillColor = ink.cgColor
+        cometLayer.shadowColor = (dark ? ink : NSColor(srgbRed: 0.1, green: 0.55, blue: 1, alpha: 1)).cgColor
+        cometLayer.shadowRadius = 8
+
+        func circle(_ r: CGFloat) -> CGPath {
+            CGPath(ellipseIn: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2), transform: nil)
+        }
+        trackLayer.path = circle(radius)
+        trackLayer.opacity = fade
+        tickLayer.path = circle(radius + 15)
+        tickLayer.lineDashPhase = CGFloat(-ringPhase * 9 * Double(radius))     // turns the other way
+        tickLayer.opacity = fade * Float(ringIntro)
+
         for (index, arc) in compositionArcs.enumerated() {
             let gap = min(0.012, (arc.to - arc.from) * 0.3)
-            let a0 = Double(arc.from + gap / 2) * 2 * .pi, a1 = Double(arc.to - gap / 2) * 2 * .pi
-            guard a1 > a0 else { arc.layer.isHidden = true; continue }
+            let a0 = Double(arc.from + gap / 2) * 2 * .pi + ringPhase
+            var a1 = Double(arc.to - gap / 2) * 2 * .pi + ringPhase
+            // Draw in: each arc grows in turn, clockwise from the top.
+            let drawn = max(0, min(1, ringIntro * 1.8 - Double(index) * 0.12))
+            a1 = a0 + (a1 - a0) * drawn
+            guard a1 > a0 + 0.001 else { arc.layer.isHidden = true; continue }
             arc.layer.isHidden = false
             let path = CGMutablePath()
             let steps = max(2, Int((a1 - a0) / (2 * .pi / 180)))
@@ -643,8 +711,26 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
                 if step == 0 { path.move(to: point) } else { path.addLine(to: point) }
             }
             arc.layer.path = path
-            arc.layer.lineWidth = hot == index ? 10 : 6
-            arc.layer.opacity = Float(parent.alpha) * ((hot >= 0 && hot != index) ? 0.45 : 1)
+            // Deeper arcs on a light window, so they hold against the pale sky.
+            let base = compositionColors[index]
+            let shown = dark ? base : (base.blended(withFraction: 0.35, of: .black) ?? base)
+            arc.layer.strokeColor = shown.cgColor
+            arc.layer.shadowColor = base.cgColor          // the halo is the bright neon color, even when the stroke is deeper
+            let isHot = hot == index
+            arc.layer.lineWidth = isHot ? 11 : 6
+            arc.layer.shadowOpacity = isHot ? min(1, glow + 0.1) : glow
+            arc.layer.shadowRadius = isHot ? glowRadius + 6 : glowRadius
+            arc.layer.opacity = fade * ((hot >= 0 && !isHot) ? 0.45 : 1)
+        }
+
+        // A comet circles the track once in about nine seconds.
+        if reduceMotion {
+            cometLayer.isHidden = true
+        } else {
+            let phi = ringPhase * 7
+            cometLayer.isHidden = false
+            cometLayer.position = CGPoint(x: cx + radius * CGFloat(sin(phi)), y: cy - radius * CGFloat(cos(phi)))
+            cometLayer.opacity = fade * Float(ringIntro)
         }
     }
 
@@ -1023,6 +1109,13 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
         let dt = reduceMotion ? 0 : Float(min(0.05, now - lastFrame))
         lastFrame = now
         clock += Double(dt)
+        // The ring turns slowly (and holds still under the pointer, so you can read it), and draws in on arrival.
+        if reduceMotion {
+            ringIntro = 1
+        } else {
+            if hot < 0 { ringPhase += Double(dt) * 0.10 }
+            ringIntro = min(1, ringIntro + Double(dt) / 1.6)
+        }
 
         let everyone = ([parent].compactMap { $0 }) + children + leaving
         everyone.forEach { $0.step(dt) }
@@ -1031,6 +1124,8 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
 
         var instances: [OrbFieldInstance] = []
         let darkWindow = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        // Neon is made for a dark sky. On a light one the same colors turn pale and fuzzy, so the dots go much deeper.
+        let lightDepth: Float = darkWindow ? 1 : 0.34
         func add(_ orb: StageOrb) {
             guard orb.delay <= 0 else { return }
             let isParent = orb.role == .parent
@@ -1049,10 +1144,11 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
                 var acc: Float = 0
                 let total = Float(max(1, folder.children.reduce(UInt64(0)) { $0 &+ $1.size }))
                 instance.sectorEnds = folder.children.map { acc += Float($0.size) / total; return acc }
-                instance.sectorColors = folder.children.map(\.color)
+                instance.sectorColors = folder.children.map { $0.color * lightDepth }
                 instance.hotSector = hot
             } else {
-                instance.tint = orb.item?.color
+                // On a light window the neon fills wash out against the sky, so the tint goes a shade deeper.
+                instance.tint = orb.item.map { $0.color * lightDepth }
                 let isHot = hot == orb.index && orb.role == .child
                 // On a light window the tint has to carry more, or the orbs wash into the sky.
                 instance.tintAmount = darkWindow ? (isHot ? 0.85 : 0.6) : (isHot ? 0.97 : 0.88)

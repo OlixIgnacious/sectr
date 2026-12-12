@@ -68,10 +68,10 @@ public final class FolderColorKey {
                                     hueNudge: hueNudge, lightnessNudge: lightnessNudge)
     }
 
-    /// How many levels below its top-level folder an item is (0 for the folder itself), capped at 2.
+    /// How many levels below its top-level folder an item is (0 for the folder itself), capped at 4.
     /// Brightness steps by this, not by how deep the chart happens to be drawn; the cap keeps items deep
     /// inside a folder as readable as the ones just below it.
     public func depthBelowTopLevel(of ref: NodeRef) -> Int {
-        min(2, max(0, chain(of: ref).count - 2))
+        min(4, max(0, chain(of: ref).count - 2))
     }
 }

@@ -528,10 +528,10 @@ public enum ChartPalette {
         isOther: Bool
     ) -> Color {
         if isOther {
-            return Color(white: 0.28).opacity(0.75)
+            return Color(red: 0.42, green: 0.47, blue: 0.60)
         }
         if flags.contains(.isVirtual) {
-            return Color(white: 0.36).opacity(0.65)
+            return Color(red: 0.36, green: 0.40, blue: 0.52)
         }
 
         switch mode {

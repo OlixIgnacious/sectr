@@ -43,21 +43,24 @@ public enum FolderPalette {
     public static let hues: [Double] = [255, 150, 305, 350, 105, 225, 280]
 
     /// Lightness and chroma by how deep an item sits below its top-level folder (0, 1, 2 and deeper).
-    static let lightness: [Double] = [0.76, 0.69, 0.62]
-    static let chroma: [Double] = [0.21, 0.19, 0.17]
+    // Five tones, so every ring of the sunburst (and level of the treemap) reads as its own step: bright neon at
+    // the top, then clearly deeper, still saturated, and a small hue shift per level to keep it lively.
+    static let lightness: [Double] = [0.80, 0.71, 0.62, 0.53, 0.45]
+    static let chroma: [Double] = [0.20, 0.215, 0.205, 0.185, 0.16]
+    static let hueStepPerDepth = 8.0
 
     static let neutralHue = 250.0
     static let neutralChroma = 0.05
 
     /// - Parameters:
     ///   - topRank: position of the top-level folder among its siblings, biggest first.
-    ///   - depth: levels below that folder (0 for the folder itself); capped at 2.
+    ///   - depth: levels below that folder (0 for the folder itself); capped at 4.
     ///   - hueNudge: degrees added to the hue, so siblings inside one folder differ a little.
     ///   - lightnessNudge: added to the lightness for the same reason (small, roughly ±0.03).
     public static func swatch(topRank: Int, depth: Int, hueNudge: Double = 0, lightnessNudge: Double = 0) -> FolderSwatch {
         let d = min(max(depth, 0), lightness.count - 1)
         if topRank < hues.count {
-            return oklch(l: lightness[d] + lightnessNudge, c: chroma[d], hue: hues[topRank] + hueNudge)
+            return oklch(l: lightness[d] + lightnessNudge, c: chroma[d], hue: hues[topRank] + hueNudge + hueStepPerDepth * Double(d))
         }
         // Everything past the seventh folder: quiet, with a little lightness variation so neighbours separate.
         let wobble = [0.0, -0.05, 0.05][topRank % 3]
