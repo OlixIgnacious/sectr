@@ -613,7 +613,7 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
             let arc = CAShapeLayer()
             arc.fillColor = nil
             arc.lineCap = .butt
-            arc.lineWidth = 5
+            arc.lineWidth = 6
             arc.strokeColor = NSColor(srgbRed: encode(item.color.x), green: encode(item.color.y), blue: encode(item.color.z), alpha: 1).cgColor
             arc.actions = ["path": NSNull(), "hidden": NSNull(), "opacity": NSNull(), "lineWidth": NSNull()]
             compositionLayer.addSublayer(arc)
@@ -629,7 +629,7 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
             return
         }
         compositionLayer.isHidden = false
-        let radius = CGFloat(parent.r) + 9, cx = CGFloat(parent.sx), cy = CGFloat(parent.sy)
+        let radius = CGFloat(parent.r) + 22, cx = CGFloat(parent.sx), cy = CGFloat(parent.sy)
         for (index, arc) in compositionArcs.enumerated() {
             let gap = min(0.012, (arc.to - arc.from) * 0.3)
             let a0 = Double(arc.from + gap / 2) * 2 * .pi, a1 = Double(arc.to - gap / 2) * 2 * .pi
@@ -643,7 +643,7 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
                 if step == 0 { path.move(to: point) } else { path.addLine(to: point) }
             }
             arc.layer.path = path
-            arc.layer.lineWidth = hot == index ? 8 : 5
+            arc.layer.lineWidth = hot == index ? 10 : 6
             arc.layer.opacity = Float(parent.alpha) * ((hot >= 0 && hot != index) ? 0.45 : 1)
         }
     }

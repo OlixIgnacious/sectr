@@ -30,23 +30,24 @@ public struct FolderSwatch: Sendable, Equatable {
     static func encode(_ v: Double) -> Double { v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1 / 2.4) - 0.055 }
 }
 
-/// The one set of "By Folder" colors every chart and list uses: calm, evenly weighted, and kept clear of
-/// the hues the rest of the app reserves (orange and red for growth and attention, teal for shrink).
+/// The one set of "By Folder" colors every chart and list uses: bright, saturated "neon" colors that pop on
+/// the dark sky, evenly weighted so no hue outshines the others, and kept clear of the hues the rest of the
+/// app reserves (orange and red for growth and attention, teal for shrink).
 ///
 /// Colors are described in OKLCH (lightness, chroma, hue), so two hues at the same lightness look equally
-/// bright and nothing shouts. Only seven hues are used: past that, people can't tell colors apart anyway,
-/// so smaller top-level folders share a quiet blue-grey.
+/// bright. Only seven hues are used: past that, people can't tell colors apart anyway, so smaller top-level
+/// folders share a quieter blue-grey.
 public enum FolderPalette {
     /// Hue angles in degrees, in the order top-level folders (biggest first) receive them. None falls in the
     /// red-to-orange range (about 15...90) or the teal range (about 170...210).
     public static let hues: [Double] = [255, 150, 305, 350, 105, 225, 280]
 
     /// Lightness and chroma by how deep an item sits below its top-level folder (0, 1, 2 and deeper).
-    static let lightness: [Double] = [0.70, 0.62, 0.54]
-    static let chroma: [Double] = [0.095, 0.085, 0.075]
+    static let lightness: [Double] = [0.76, 0.69, 0.62]
+    static let chroma: [Double] = [0.21, 0.19, 0.17]
 
     static let neutralHue = 250.0
-    static let neutralChroma = 0.025
+    static let neutralChroma = 0.05
 
     /// - Parameters:
     ///   - topRank: position of the top-level folder among its siblings, biggest first.
@@ -63,7 +64,8 @@ public enum FolderPalette {
         return oklch(l: lightness[d] - 0.06 + wobble + lightnessNudge, c: neutralChroma, hue: neutralHue)
     }
 
-    /// OKLCH to sRGB. Out-of-gamut values are clipped, which at these low chromas moves a color very little.
+    /// OKLCH to sRGB. Out-of-gamut values are clipped per channel; at neon chroma that nudges a few hues
+    /// (yellow, green) a little, which is fine for a palette defined by how it looks.
     static func oklch(l: Double, c: Double, hue: Double) -> FolderSwatch {
         let h = hue * .pi / 180
         let a = c * cos(h), b = c * sin(h)

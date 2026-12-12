@@ -248,12 +248,13 @@ enum OrbLayout {
     /// `sizes` are the children's sizes (any unit), biggest first. Fits the ring inside `width` × `height`,
     /// leaving room for a label under or over each child.
     static func place(sizes: [Float], width: Float, height: Float) -> (parentRadius: Float, children: [Slot]) {
-        var big = min(width, height) * 0.19
-        let gap: Float = 40, labelRoom: Float = 34
+        // Roomy on purpose: a generous gap between orbs and around the centre one, and labels that clear them.
+        var big = min(width, height) * 0.22
+        let gap: Float = 56, labelRoom: Float = 38
         // Area follows share: the centre orb is the whole folder, so a child holding 78% of it is nearly as big
-        // as the orb, and a 2% child is a small dot (not padded up to a minimum that makes all small ones alike).
+        // as the orb. A small floor keeps the tiniest children visible and clickable.
         let total = max(sizes.reduce(0, +), 1)
-        func radii(_ scale: Float) -> [Float] { sizes.map { max(5, scale * sqrt(max($0, 0) / total)) } }
+        func radii(_ scale: Float) -> [Float] { sizes.map { max(13, scale * sqrt(max($0, 0) / total)) } }
         // Small children alternate onto an outer orbit, so a long tail doesn't crowd one tight ring.
         func distances(_ rs: [Float], _ scale: Float) -> [Float] {
             rs.enumerated().map { i, r in

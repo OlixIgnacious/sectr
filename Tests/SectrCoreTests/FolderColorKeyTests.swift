@@ -124,9 +124,10 @@ struct FolderPaletteTests {
         let mid = FolderPalette.swatch(topRank: 0, depth: 1).relativeLuminance
         let deep = FolderPalette.swatch(topRank: 0, depth: 2).relativeLuminance
         #expect(top > mid && mid > deep)
-        let quiet = FolderPalette.swatch(topRank: 9, depth: 0)
-        let spread = max(quiet.red, quiet.green, quiet.blue) - min(quiet.red, quiet.green, quiet.blue)
-        #expect(spread < 0.12)   // close to grey
+        func spread(_ s: FolderSwatch) -> Double { max(s.red, s.green, s.blue) - min(s.red, s.green, s.blue) }
+        let quiet = spread(FolderPalette.swatch(topRank: 9, depth: 0))
+        let neon = (0 ..< FolderPalette.hues.count).map { spread(FolderPalette.swatch(topRank: $0, depth: 0)) }.min() ?? 1
+        #expect(quiet < neon * 0.7, "quiet \(quiet) vs the least saturated neon hue \(neon)")   // clearly quieter
     }
 
     @Test("Components stay in range, and the text choice flips with brightness")

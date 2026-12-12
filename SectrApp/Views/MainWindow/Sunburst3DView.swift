@@ -227,8 +227,8 @@ private enum Cake {
     static let hubRadius: Float = 0.235
     static let ringWidth: Float = (1 - 0.25) / Float(SunburstLayout.maxRings)
     static let hubHeight: Float = 0.30
-    static let radialGap: Float = 0.005
-    static let angularGap: Float = 0.006            // world units along the arc
+    static let radialGap: Float = 0.011
+    static let angularGap: Float = 0.014            // world units along the arc
 
     static func inner(_ depth: Int) -> Float { 0.25 + Float(depth) * ringWidth + radialGap }
     static func outer(_ depth: Int) -> Float { 0.25 + Float(depth + 1) * ringWidth - radialGap }

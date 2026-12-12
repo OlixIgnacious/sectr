@@ -340,7 +340,7 @@ public struct TreemapLayout: Equatable {
 
             for (idx, item) in kept.enumerated() {
                 guard idx < rectsForItems.count else { break }
-                let tileRect = rectsForItems[idx].insetBy(dx: 1.0, dy: 1.0)
+                let tileRect = rectsForItems[idx].insetBy(dx: 2.0, dy: 2.0)
                 guard tileRect.width >= 2.0, tileRect.height >= 2.0 else { continue }
 
                 let isDir = item.node?.isDirectory ?? false
