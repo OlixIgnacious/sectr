@@ -109,7 +109,14 @@ public struct CLICleanupResult: Sendable {
 /// Scans a `FileTree` for reclaimable developer & local AI artifacts using outermost-only matching,
 /// `.Trash`/`SF_DATALESS` exclusion, sibling project verification, safety tiers, and explicit tool path resolution.
 public enum DevBloatScanner {
-    public static func scan(tree: FileTree, minimumBytes: UInt64 = 1_000_000) -> [DevBloatFinding] {
+    /// `homeDirectory` is the account Sectr runs as: caches inside it are tagged as usual, and findings the Review
+    /// List would refuse to trash (another account's files, system locations) are left out, so the totals only
+    /// count space that can actually be freed.
+    public static func scan(
+        tree: FileTree,
+        minimumBytes: UInt64 = 1_000_000,
+        homeDirectory: String = Permissions.realHomeDirectory()
+    ) -> [DevBloatFinding] {
         var findings: [DevBloatFinding] = []
         var stack: [NodeRef] = [tree.rootRef]
         stack.reserveCapacity(1024)
@@ -170,7 +177,8 @@ public enum DevBloatScanner {
                     diskPath: diskPath,
                     size: size,
                     modTime: node.modTime,
-                    siblingNames: siblingNames
+                    siblingNames: siblingNames,
+                    homeDirectory: homeDirectory
                 ) {
                     if size >= minimumBytes || matched.excludedByDefault {
                         findings.append(matched)
@@ -183,6 +191,10 @@ public enum DevBloatScanner {
             }
         }
 
+        // Only the ones meant for the Trash: they are what "Stage All Safe Caches" tries to move.
+        findings.removeAll {
+            $0.action == .trash && DeletionGuard.protectionReason(forPath: $0.diskPath, homeDirectory: homeDirectory) != nil
+        }
         findings.sort { lhs, rhs in
             if lhs.allocatedSize != rhs.allocatedSize {
                 return lhs.allocatedSize > rhs.allocatedSize
@@ -190,6 +202,14 @@ public enum DevBloatScanner {
             return lhs.displayPath < rhs.displayPath
         }
         return findings
+    }
+
+    /// `path` ends with `suffix` and what comes before it is an account's home folder (this one, another
+    /// account's, or one on another disk), so a project that merely contains `go/pkg/mod` is not taken for the cache.
+    private static func isAtHome(_ path: String, suffix: String, home: String) -> Bool {
+        guard path.hasSuffix(suffix) else { return false }
+        let before = String(path.dropLast(suffix.count))
+        return before == DeletionGuard.normalize(home) || KnownLocations.accountHomeRoot(of: before) == before
     }
 
     private static func matchChildInsideKnownContainer(
@@ -248,7 +268,8 @@ public enum DevBloatScanner {
         diskPath: String,
         size: UInt64,
         modTime: UInt32,
-        siblingNames: Set<String>
+        siblingNames: Set<String>,
+        homeDirectory: String
     ) -> DevBloatFinding? {
         // 1. Sibling-verified project build/dependency folders
         if name == "node_modules" && siblingNames.contains("package.json") {
@@ -411,7 +432,7 @@ public enum DevBloatScanner {
             (["/.conda/pkgs", "/miniconda3/pkgs", "/anaconda3/pkgs", "/miniforge3/pkgs"], "Conda Package Cache"),
             (["/Library/Caches/JetBrains"], "JetBrains IDE Caches")
         ]
-        for cache in moreCaches where cache.suffixes.contains(where: { displayPath.hasSuffix($0) }) {
+        for cache in moreCaches where cache.suffixes.contains(where: { isAtHome(displayPath, suffix: $0, home: homeDirectory) }) {
             return DevBloatFinding(
                 ref: ref, name: name, displayPath: displayPath, diskPath: diskPath,
                 allocatedSize: size, modTime: modTime,
@@ -422,7 +443,7 @@ public enum DevBloatScanner {
         }
         // Maven's local repository also holds artifacts built with `mvn install` that exist nowhere else, so it is
         // a "check first", not a safe cache.
-        if displayPath.hasSuffix("/.m2/repository") {
+        if isAtHome(displayPath, suffix: "/.m2/repository", home: homeDirectory) {
             return DevBloatFinding(
                 ref: ref, name: name, displayPath: displayPath, diskPath: diskPath,
                 allocatedSize: size, modTime: modTime,

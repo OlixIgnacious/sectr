@@ -52,7 +52,7 @@ public enum KnownLocations {
         let (inHome, isOtherHome): (String?, Bool) = {
             if path == home { return ("", false) }
             if path.hasPrefix(home + "/") { return (String(path.dropFirst(home.count + 1)), false) }
-            if let other = otherHomeRoot(of: path) {
+            if let other = accountHomeRoot(of: path) {
                 return (path == other ? "" : String(path.dropFirst(other.count + 1)), true)
             }
             return (nil, false)
@@ -60,7 +60,9 @@ public enum KnownLocations {
         let homeParts = inHome.map { $0.split(separator: "/").map(String.init) } ?? []
 
         // 1. Well-known places in the home folder (before kinds: "com.utmapp.UTM" is a container, not a .utm VM).
-        if let rel = inHome, let found = matchInHome(rel: rel, parts: homeParts, appName: appName, otherAccount: isOtherHome) { return found }
+        if let rel = inHome, let found = matchInHome(rel: rel, parts: homeParts, appName: appName, otherAccount: isOtherHome) {
+            return isOtherHome ? inAnotherAccount(found) : found
+        }
 
         // 2. Kinds of item, wherever they are.
         if let byKind = matchByKind(name: name, ext: ext, isDirectory: isDirectory) { return byKind }
@@ -110,12 +112,23 @@ public enum KnownLocations {
 
     /// The home folder at the start of `path` when it belongs to another account: /Users/<name>, or the same
     /// shape on another disk (/Volumes/<disk>/Users/<name>). The shared folder is not a home.
-    private static func otherHomeRoot(of path: String) -> String? {
+    static func accountHomeRoot(of path: String) -> String? {
         let parts = path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
         var depth = 0
         if parts.first == "Users" { depth = 1 } else if parts.count >= 3, parts[0] == "Volumes", parts[2] == "Users" { depth = 3 }
         guard depth > 0, parts.count > depth, parts[depth] != "Shared", !parts[depth].hasPrefix(".") else { return nil }
         return "/" + parts[0...depth].joined(separator: "/")
+    }
+
+    /// What a note about a home-folder place becomes when that home belongs to someone else: it is never "safe to
+    /// clear" from here (the Review List refuses another account's files), and it must not speak to the reader as
+    /// if it were their own.
+    private static func inAnotherAccount(_ found: KnownLocation) -> KnownLocation {
+        var note = found.note
+        for (from, to) in [("Your ", "That account's "), ("Files you downloaded", "Files that account downloaded")]
+        where note.hasPrefix(from) { note = to + note.dropFirst(from.count) }
+        return KnownLocation(note: "This is in another account's folder, so it isn't yours to clean up from here. " + note,
+                             verdict: min(found.verdict, .reviewFirst), createdBy: found.createdBy)
     }
 
     private static func matchInHome(rel: String, parts: [String], appName: AppLookup, otherAccount: Bool = false) -> KnownLocation? {
@@ -167,7 +180,7 @@ public enum KnownLocations {
             return KnownLocation(note: "Models and datasets downloaded by Hugging Face tools. They download again when a project next needs them.", verdict: .regenerates, createdBy: "Hugging Face libraries")
         case "Library/Application Support/MobileSync", "Library/Application Support/MobileSync/Backup":
             return KnownLocation(note: "Backups of iPhones and iPads made from this Mac. If a backup is the only copy of a device's data, deleting it can't be undone; to remove one, use Finder ▸ Manage Backups.",
-                                 verdict: .reviewFirst, createdBy: "Finder")
+                                 verdict: .keep, createdBy: "Finder")
         case ".cache/go-build", "Library/Caches/go-build":
             return KnownLocation(note: "Go's build cache. It is rebuilt on the next build.", verdict: .regenerates, createdBy: "Go")
         case "go/pkg/mod":
@@ -195,6 +208,12 @@ public enum KnownLocations {
             return KnownLocation(note: "Rust crates downloaded by Cargo. They're fetched again when needed.", verdict: .regenerates, createdBy: "Cargo")
         default:
             break
+        }
+
+        // One backup per device inside MobileSync/Backup (a long device-identifier name): the multi-GB items.
+        if parts.count == 5, parts[0] == "Library", parts[1] == "Application Support", parts[2] == "MobileSync", parts[3] == "Backup" {
+            return KnownLocation(note: "One iPhone or iPad backup. If it's the only copy of that device's data, deleting it can't be undone; to remove one, use Finder ▸ Manage Backups.",
+                                 verdict: .keep, createdBy: "Finder")
         }
 
         // Then one level inside the well-known folders.
@@ -248,7 +267,7 @@ public enum KnownLocations {
         case "/Library/Caches":
             return KnownLocation(note: "Caches shared by everyone on this Mac. They're rebuilt when needed.", verdict: .regenerates, createdBy: "macOS and installed apps")
         case "/Library/Logs":
-            return KnownLocation(note: "Diagnostic logs from macOS and installed apps. Safe to remove, though they help when troubleshooting.", verdict: .regenerates, createdBy: "macOS and installed apps")
+            return KnownLocation(note: "Diagnostic logs from macOS and installed apps. Sectr leaves the system Library alone: macOS rotates these itself.", verdict: .keep, createdBy: "macOS and installed apps")
         case "/Library/Updates":
             return KnownLocation(note: "Software updates macOS has downloaded. macOS removes them when they're no longer needed.", verdict: .keep, createdBy: "macOS")
         case "/Users/Shared":

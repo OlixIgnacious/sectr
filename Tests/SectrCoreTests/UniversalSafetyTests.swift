@@ -12,15 +12,34 @@ struct UniversalSafetyTests {
 
     // MARK: Whose home it is
 
-    @Test("Another account's home folder gets the same answers as your own")
+    @Test("Another account's home is recognised but never called safe to clear")
     func otherAccounts() {
         for home in ["/Users/riley", "/Volumes/Backup/Users/riley", "/Volumes/Work SSD/Users/sam"] {
-            #expect(match(home + "/Library/Caches")?.verdict == .regenerates, "\(home)")
-            #expect(match(home + "/Library/Caches/com.example.App")?.verdict == .regenerates, "\(home)")
-            #expect(match(home + "/Library/Developer/Xcode/DerivedData")?.verdict == .regenerates, "\(home)")
+            let caches = match(home + "/Library/Caches/com.example.App")
+            #expect(caches?.verdict == .reviewFirst, "\(home)")
+            #expect(caches?.note.contains("another account") == true, "\(home)")
+            #expect(match(home + "/Library/Developer/Xcode/DerivedData")?.verdict == .reviewFirst, "\(home)")
             #expect(match(home + "/Library/Application Support")?.verdict == .keep, "\(home)")
             #expect(match(home + "/Documents")?.verdict == .keep, "\(home)")
         }
+        // The notes don't speak as if the folder were the reader's own.
+        let trash = match("/Users/riley/.Trash")
+        #expect(trash?.note.contains("Your Trash") == false)
+        #expect(trash?.verdict != .regenerates)
+        // Your own home is unchanged.
+        #expect(match("/Users/sam/Library/Caches/com.example.App")?.verdict == .regenerates)
+    }
+
+    @Test("Only real account homes count: Shared, hidden names, and a bare /Users/<disk>/Users")
+    func homeRootEdges() {
+        #expect(KnownLocations.accountHomeRoot(of: "/Users/riley/x/y") == "/Users/riley")
+        #expect(KnownLocations.accountHomeRoot(of: "/Volumes/Backup/Users/riley/x") == "/Volumes/Backup/Users/riley")
+        #expect(KnownLocations.accountHomeRoot(of: "/Users/Shared/x") == nil)
+        #expect(KnownLocations.accountHomeRoot(of: "/Volumes/Backup/Users/Shared/x") == nil)
+        #expect(KnownLocations.accountHomeRoot(of: "/Users/.localized") == nil)
+        #expect(KnownLocations.accountHomeRoot(of: "/Users") == nil)
+        #expect(KnownLocations.accountHomeRoot(of: "/Volumes/Backup/Users") == nil)
+        #expect(KnownLocations.accountHomeRoot(of: "/Volumes/Backup") == nil)
     }
 
     @Test("Another account's home itself is kept, and says whose it is")
@@ -41,13 +60,15 @@ struct UniversalSafetyTests {
 
     // MARK: Places everyone has, developer or not
 
-    @Test("Phone backups are checked first, installers and system caches regenerate")
+    @Test("Phone backups are kept (the Review List refuses them), installers and system caches regenerate")
     func everyonesPlaces() {
-        #expect(match("/Users/sam/Library/Application Support/MobileSync/Backup")?.verdict == .reviewFirst)
+        #expect(match("/Users/sam/Library/Application Support/MobileSync/Backup")?.verdict == .keep)
+        #expect(match("/Users/sam/Library/Application Support/MobileSync/Backup/00008101-001A2B3C4D5E6F")?.verdict == .keep)
         #expect(match("/Applications/Install macOS Sequoia.app")?.verdict == .regenerates)
         #expect(match("/Applications/Install macOS Sequoia.app/Contents")?.verdict != .regenerates)
         #expect(match("/Library/Caches")?.verdict == .regenerates)
         #expect(match("/Library/Updates")?.verdict == .keep)
+        #expect(match("/Library/Logs")?.verdict == .keep)
         // An installed app is still reviewed, not called safe.
         #expect(match("/Applications/Safari.app")?.verdict == .reviewFirst)
     }
@@ -72,27 +93,43 @@ struct UniversalSafetyTests {
 
     // MARK: The Dev & AI Bloat scanner
 
-    @Test("The scanner tags those caches on any account, and never tags a project's own files safe")
+    @Test("The scanner tags those caches under this account, and never tags a look-alike")
     func scannerRules() {
         let tree = FileTree(snapshot: makeTree([
-            (["Users", "riley", "go", "pkg", "mod"], 40_000_000),
-            (["Users", "riley", ".pub-cache"], 30_000_000),
-            (["Users", "riley", ".nuget", "packages"], 20_000_000),
-            (["Users", "riley", ".m2", "repository"], 15_000_000),
-            (["Volumes", "Backup", "Users", "pat", "Library", "Caches", "JetBrains"], 12_000_000),
+            (["Users", "sam", "go", "pkg", "mod"], 40_000_000),
+            (["Users", "sam", ".pub-cache"], 30_000_000),
+            (["Users", "sam", ".nuget", "packages"], 20_000_000),
+            (["Users", "sam", ".m2", "repository"], 15_000_000),
+            (["Users", "sam", "Library", "Caches", "JetBrains"], 12_000_000),
+            (["Users", "sam", "Library", "Caches", "deno"], 11_000_000),
+            (["Users", "sam", ".bun", "install", "cache"], 10_000_000),
+            (["Users", "sam", ".yarn", "berry", "cache"], 9_000_000),
+            (["Volumes", "Backup", "Users", "pat", ".conda", "pkgs"], 8_000_000),
             // Look-alikes that must NOT be tagged:
-            (["Users", "riley", "work", "go", "pkg"], 50_000_000),        // not the module cache
-            (["Users", "riley", "work", "mod"], 50_000_000),              // just a folder called mod
-            (["Users", "riley", "Documents", "target"], 50_000_000),      // no Cargo.toml next to it
+            (["Users", "sam", "work", "go", "pkg", "mod"], 50_000_000),    // a project that contains go/pkg/mod
+            (["Users", "sam", "work", "mod"], 50_000_000),                 // just a folder called mod
+            (["Users", "sam", "Documents", "target"], 50_000_000),         // no Cargo.toml next to it
+            (["opt", "miniconda3", "pkgs"], 50_000_000),                   // not inside a home folder
         ]))
-        let findings = DevBloatScanner.scan(tree: tree)
+        let findings = DevBloatScanner.scan(tree: tree, homeDirectory: "/Users/sam")
         let byRule = Dictionary(uniqueKeysWithValues: findings.map { ($0.ruleName, $0.safetyTier) })
-        #expect(byRule["Go Module Cache"] == .safeCache)
-        #expect(byRule["Dart & Flutter Package Cache"] == .safeCache)
-        #expect(byRule[".NET NuGet Cache"] == .safeCache)
-        #expect(byRule["JetBrains IDE Caches"] == .safeCache)
+        for rule in ["Go Module Cache", "Dart & Flutter Package Cache", ".NET NuGet Cache", "JetBrains IDE Caches",
+                     "Deno Cache", "Bun Cache", "Yarn Cache", "Conda Package Cache"] {
+            #expect(byRule[rule] == .safeCache, "\(rule)")
+        }
         #expect(byRule["Maven Local Repository"] == .caution)
-        #expect(findings.count == 5, "only the five real caches: \(findings.map(\.ruleName))")
+        #expect(findings.count == 9, "only the real caches: \(findings.map(\.diskPath))")
+    }
+
+    @Test("Another account's caches are left out: the Review List would refuse them")
+    func scannerSkipsOtherAccounts() {
+        let tree = FileTree(snapshot: makeTree([
+            (["Users", "riley", "go", "pkg", "mod"], 40_000_000),
+            (["Users", "riley", ".npm"], 30_000_000),
+            (["Users", "sam", ".npm"], 20_000_000),
+        ]))
+        let findings = DevBloatScanner.scan(tree: tree, homeDirectory: "/Users/sam")
+        #expect(findings.map(\.displayPath) == ["/Users/sam/.npm"], "\(findings.map(\.displayPath))")
     }
 
     // MARK: Helper
