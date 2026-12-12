@@ -61,6 +61,8 @@ public struct SunburstLayout: Equatable {
             return SunburstLayout(key: key, totalSize: 0, rings: Array(repeating: [], count: maxRings))
         }
 
+        // Colors come from where an item sits in the whole scan, so they don't change when you zoom.
+        let colorKey = FolderColorKey.shared(for: tree)
         var rings: [[SunburstWedge]] = Array(repeating: [], count: maxRings)
 
         struct QueueItem {
@@ -136,9 +138,9 @@ public struct SunburstLayout: Equatable {
                     isVirtual: isVirt,
                     isDataless: isDataless,
                     fillColor: ChartPalette.color(
-                        depth: item.depth,
+                        depth: colorKey.depthBelowTopLevel(of: entry.ref),
                         siblingIndex: siblingIdx,
-                        angleFraction: midAngle / (2.0 * .pi),
+                        angleFraction: colorKey.hueFraction(of: entry.ref),
                         mode: colorMode,
                         flags: node?.flags ?? [],
                         modTime: node?.modTime ?? 0,
@@ -294,6 +296,8 @@ public struct TreemapLayout: Equatable {
         var out: [TreemapRect] = []
         out.reserveCapacity(256)
 
+        let colorKey = FolderColorKey.shared(for: tree)   // zoom-independent colors
+
         func layoutChildren(
             of parentRef: NodeRef,
             in rect: CGRect,
@@ -343,10 +347,13 @@ public struct TreemapLayout: Equatable {
                 let isDir = item.node?.isDirectory ?? false
                 let isVirt = item.node?.isVirtual ?? false
                 let frac = (Double(idx) + 0.5) / Double(max(1, kept.count))
-                let angleFrac = depth == 0 ? frac : (hueBase + (frac - 0.5) * 0.16)
+                // A real item takes its color from its place in the whole scan; the "Other" tile keeps its own.
+                let stableRef = item.isOther ? nil : item.ref
+                let angleFrac = stableRef.map { colorKey.hueFraction(of: $0) } ?? (depth == 0 ? frac : (hueBase + (frac - 0.5) * 0.16))
+                let colorDepth = stableRef.map { colorKey.depthBelowTopLevel(of: $0) } ?? depth
 
                 let color = ChartPalette.color(
-                    depth: depth,
+                    depth: colorDepth,
                     siblingIndex: idx,
                     angleFraction: angleFrac,
                     mode: colorMode,
@@ -575,6 +582,43 @@ public enum ChartPalette {
 
         case .status:
             return statusColor(StatusCategory.category(flags: flags), depth: depth, siblingIndex: siblingIndex)
+        }
+    }
+}
+
+
+// MARK: - Accessibility
+
+/// One item of the folder a chart shows, as VoiceOver and the keyboard see it. The charts draw with Metal
+/// or a Canvas, so they carry no accessible children of their own; this list stands in for them.
+struct ChartItem: Identifiable {
+    let ref: NodeRef
+    let name: String
+    let size: UInt64
+    let share: Double
+    let isDirectory: Bool
+    var id: NodeRef { ref }
+}
+
+/// The accessible stand-in for a chart: one button per item (activate = select, the "Open" action = go
+/// into a folder), plus a way back up.
+struct ChartAccessibleItems: View {
+    let title: String
+    let items: [ChartItem]
+    let canStepUp: Bool
+    let onSelect: (NodeRef) -> Void
+    let onOpen: (NodeRef) -> Void
+    let onStepUp: () -> Void
+
+    var body: some View {
+        if canStepUp {
+            Button("\(title), Step Up") { onStepUp() }
+        }
+        ForEach(items) { item in
+            Button("\(item.name), \(SizeFormatter.string(fromBytes: item.size)), \(Int((item.share * 100).rounded())) percent") {
+                onSelect(item.ref)
+            }
+            .accessibilityAction(named: "Open") { if item.isDirectory { onOpen(item.ref) } }
         }
     }
 }

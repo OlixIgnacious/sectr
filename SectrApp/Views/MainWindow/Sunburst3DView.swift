@@ -22,6 +22,9 @@ struct Sunburst3DView: View {
     var canStepUp = false
     /// The item picked with a single click; its wedge stays raised.
     var selectedRef: NodeRef? = nil
+    /// Arrow keys (step, the refs the chart shows) and Return.
+    var onMove: (Int, [NodeRef]) -> Void = { _, _ in }
+    var onOpenSelection: () -> Void = {}
 
     @State private var hovered: SunburstWedge?
     @State private var hoveredColor: Color = .gray
@@ -52,6 +55,8 @@ struct Sunburst3DView: View {
                 },
                 stepUp: onStepUp,
                 escape: onEscape,
+                move: { onMove($0, (layout.rings.first ?? []).filter { !$0.isOther }.compactMap(\.ref)) },
+                openSelection: onOpenSelection,
                 stage: onStage,
                 explain: onExplain,
                 reveal: { FileActions.revealInFinder(path: tree.fullDiskPath(for: $0)) },
@@ -83,12 +88,12 @@ struct Sunburst3DView: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(title), \(total)")
         .accessibilityChildren {
-            Button("\(title), \(total), Step Up") { onStepUp() }
-            ForEach(layout.rings.first ?? []) { wedge in
-                Button("\(wedge.name), \(SizeFormatter.string(fromBytes: wedge.size))") {
-                    if let ref = wedge.ref { wedge.isDirectory ? onDrillDown(ref) : onSelect(ref) }
-                }
-            }
+            ChartAccessibleItems(
+                title: "\(title), \(total)",
+                items: (layout.rings.first ?? []).filter { !$0.isOther }.compactMap { wedge in
+                    wedge.ref.map { ChartItem(ref: $0, name: wedge.name, size: wedge.size, share: wedge.shareOfParent, isDirectory: wedge.isDirectory) }
+                },
+                canStepUp: canStepUp, onSelect: onSelect, onOpen: onDrillDown, onStepUp: onStepUp)
         }
     }
 
@@ -174,6 +179,9 @@ struct Sunburst3DActions {
     let stepUp: () -> Void
     /// Esc: clear the selection first, then go up.
     let escape: () -> Void
+    /// Arrow keys: -1 previous, +1 next item. Return opens the selected folder.
+    let move: (Int) -> Void
+    let openSelection: () -> Void
     let stage: (NodeRef) -> Void
     let explain: (NodeRef) -> Void
     let reveal: (NodeRef) -> Void
@@ -615,7 +623,14 @@ final class Sunburst3DNSView: NSView, MTKViewDelegate {
     }
 
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 { actions?.escape() } else { super.keyDown(with: event) }   // Esc goes up
+        let plain = event.modifierFlags.intersection([.command, .option, .control]).isEmpty
+        switch event.keyCode {
+        case 53: actions?.escape()                                           // Esc: clear the selection, then go up
+        case 123 where plain, 126 where plain: actions?.move(-1)                         // ← ↑ : the previous (bigger) item
+        case 124 where plain, 125 where plain: actions?.move(1)                          // → ↓ : the next item
+        case 36 where plain, 76 where plain: actions?.openSelection()                    // Return: open the selected folder
+        default: super.keyDown(with: event)
+        }
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {

@@ -48,6 +48,7 @@ struct OrbExplorerFolder: Equatable {
             .sorted { $0.size > $1.size }
         let total = Double(max(1, kids.reduce(UInt64(0)) { $0 &+ $1.size }))
         let shown = kids.count > maxChildren + 1 ? Array(kids.prefix(maxChildren)) : kids
+        let colorKey = FolderColorKey.shared(for: tree)
         var items: [OrbExplorerItem] = shown.enumerated().map { index, kid in
             let node = tree.node(at: kid.ref)
             let share = Double(kid.size) / total
@@ -57,7 +58,8 @@ struct OrbExplorerFolder: Equatable {
                 color = linearRGB(ChartPalette.color(depth: 0, siblingIndex: index, angleFraction: 0, mode: colorMode,
                                                      flags: node?.flags ?? [], modTime: node?.modTime ?? 0, isOther: false))
             case .folders:
-                color = linearRGB(palette[index % palette.count])
+                // The slot comes from the item's place in the whole scan, so it keeps its color at any zoom.
+                color = linearRGB(palette[colorKey.paletteIndex(of: kid.ref) % palette.count])
             }
             return OrbExplorerItem(key: .node(kid.ref), ref: kid.ref, name: tree.name(of: kid.ref), size: kid.size, share: share,
                                    isDirectory: node?.isDirectory ?? false, isVirtual: node?.isVirtual ?? false, color: color,
@@ -113,6 +115,9 @@ struct OrbExplorerView: View {
     var canStepUp = false
     /// The item picked with a single click; it gets a ring.
     var selectedRef: NodeRef? = nil
+    /// Arrow keys (step, the refs the chart shows) and Return.
+    var onMove: (Int, [NodeRef]) -> Void = { _, _ in }
+    var onOpenSelection: () -> Void = {}
 
     var body: some View {
         let folder = OrbExplorerFolder.build(tree: tree, zoomRoot: zoomRoot, colorMode: colorMode, showLogicalSizes: showLogicalSizes)
@@ -128,6 +133,8 @@ struct OrbExplorerView: View {
                 },
                 stepUp: onStepUp,
                 escape: onEscape,
+                move: { onMove($0, folder.children.compactMap(\.ref)) },
+                openSelection: onOpenSelection,
                 stage: onStage,
                 explain: onExplain,
                 reveal: { FileActions.revealInFinder(path: tree.fullDiskPath(for: $0)) },
@@ -139,13 +146,12 @@ struct OrbExplorerView: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(folder.name), \(SizeFormatter.string(fromBytes: folder.size))")
         .accessibilityChildren {
-            Button("\(folder.name), \(SizeFormatter.string(fromBytes: folder.size)), Step Up") { onStepUp() }
-            ForEach(Array(folder.children.enumerated()), id: \.offset) { _, item in
-                Button("\(item.name), \(SizeFormatter.string(fromBytes: item.size)), \(Int((item.share * 100).rounded())) percent") {
-                    guard let ref = item.ref else { return }
-                    if item.isDirectory { onDrillDown(ref) } else { onSelect(ref) }
-                }
-            }
+            ChartAccessibleItems(
+                title: "\(folder.name), \(SizeFormatter.string(fromBytes: folder.size))",
+                items: folder.children.compactMap { item in
+                    item.ref.map { ChartItem(ref: $0, name: item.name, size: item.size, share: item.share, isDirectory: item.isDirectory) }
+                },
+                canStepUp: canStepUp, onSelect: onSelect, onOpen: onDrillDown, onStepUp: onStepUp)
         }
     }
 }
@@ -158,6 +164,9 @@ struct OrbExplorerActions {
     let stepUp: () -> Void
     /// Esc: clear the selection first, then go up.
     let escape: () -> Void
+    /// Arrow keys: -1 previous, +1 next item. Return opens the selected folder.
+    let move: (Int) -> Void
+    let openSelection: () -> Void
     let stage: (NodeRef) -> Void
     let explain: (NodeRef) -> Void
     let reveal: (NodeRef) -> Void
@@ -878,7 +887,14 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
     }
 
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 { actions?.escape() } else { super.keyDown(with: event) }   // Esc goes up
+        let plain = event.modifierFlags.intersection([.command, .option, .control]).isEmpty
+        switch event.keyCode {
+        case 53: actions?.escape()                                           // Esc: clear the selection, then go up
+        case 123 where plain, 126 where plain: actions?.move(-1)                         // ← ↑ : the previous (bigger) item
+        case 124 where plain, 125 where plain: actions?.move(1)                          // → ↓ : the next item
+        case 36 where plain, 76 where plain: actions?.openSelection()                    // Return: open the selected folder
+        default: super.keyDown(with: event)
+        }
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {

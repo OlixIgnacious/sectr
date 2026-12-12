@@ -19,6 +19,12 @@ public struct TreemapCanvasView: View {
     public let onExplain: (NodeRef) -> Void
     /// The item picked with a single click; it gets a ring and shows in the inspector.
     public let selectedRef: NodeRef?
+    /// Arrow keys (step, the refs the chart shows) and Return.
+    public let onMove: (Int, [NodeRef]) -> Void
+    public let onOpenSelection: () -> Void
+    public let onStepUp: () -> Void
+    public let onEscape: () -> Void
+    public let canStepUp: Bool
 
     @State private var hoverState = TreemapHoverState()
 
@@ -31,7 +37,12 @@ public struct TreemapCanvasView: View {
         onDrillDown: @escaping (NodeRef) -> Void,
         onStage: @escaping (NodeRef) -> Void,
         onExplain: @escaping (NodeRef) -> Void = { _ in },
-        selectedRef: NodeRef? = nil
+        selectedRef: NodeRef? = nil,
+        onMove: @escaping (Int, [NodeRef]) -> Void = { _, _ in },
+        onOpenSelection: @escaping () -> Void = {},
+        onStepUp: @escaping () -> Void = {},
+        onEscape: @escaping () -> Void = {},
+        canStepUp: Bool = false
     ) {
         self.tree = tree
         self.zoomRoot = zoomRoot
@@ -42,6 +53,11 @@ public struct TreemapCanvasView: View {
         self.onStage = onStage
         self.onExplain = onExplain
         self.selectedRef = selectedRef
+        self.onMove = onMove
+        self.onOpenSelection = onOpenSelection
+        self.onStepUp = onStepUp
+        self.onEscape = onEscape
+        self.canStepUp = canStepUp
     }
 
     public var body: some View {
@@ -53,6 +69,8 @@ public struct TreemapCanvasView: View {
                 colorMode: colorMode,
                 showLogicalSizes: showLogicalSizes
             )
+            // The items shown at the top level: what the arrow keys walk through and VoiceOver lists.
+            let topItems = layout.rects.filter { $0.depth == 0 && !$0.isOther }
 
             ZStack(alignment: .topLeading) {
                 TreemapBaseLayerView(layout: layout)
@@ -146,6 +164,33 @@ public struct TreemapCanvasView: View {
                         }
                     }
                 }
+            }
+            // Keyboard: arrows move through the items, Return opens the selected folder.
+            .focusable()
+            .focusEffectDisabled()
+            .onMoveCommand { direction in
+                switch direction {
+                case .left, .up: onMove(-1, topItems.compactMap(\.ref))
+                case .right, .down: onMove(1, topItems.compactMap(\.ref))
+                @unknown default: break
+                }
+            }
+            // Esc is handled on the same focused view, so it can't be missed.
+            .onExitCommand { onEscape() }
+            .onKeyPress(.return) {
+                onOpenSelection()
+                return .handled
+            }
+            // VoiceOver: the canvas draws everything itself, so list the items for it.
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Treemap of \(tree.name(of: zoomRoot))")
+            .accessibilityChildren {
+                ChartAccessibleItems(
+                    title: tree.name(of: zoomRoot),
+                    items: topItems.compactMap { rect in
+                        rect.ref.map { ChartItem(ref: $0, name: rect.name, size: rect.size, share: rect.shareOfRoot, isDirectory: rect.isDirectory) }
+                    },
+                    canStepUp: canStepUp, onSelect: onSelect, onOpen: onDrillDown, onStepUp: onStepUp)
             }
         }
     }
