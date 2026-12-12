@@ -35,8 +35,7 @@ struct OrbExplorerFolder: Equatable {
     let isSummary: Bool
 
     static let maxChildren = 8
-    /// Distinct hues of similar lightness so the sectors can be told apart; grey for "N more".
-    static let palette: [UInt32] = [0x2F6FE0, 0x1DAFC9, 0x7A5AF8, 0x22A77A, 0xE0952B, 0xD9539A, 0x5B8DEF, 0x0E9BD8]
+    /// Grey for "N more"; every other color comes from `FolderPalette` via `FolderColorKey`.
     static let othersColor: UInt32 = 0x9AA3B5
 
     @MainActor
@@ -48,16 +47,19 @@ struct OrbExplorerFolder: Equatable {
             .sorted { $0.size > $1.size }
         let total = Double(max(1, kids.reduce(UInt64(0)) { $0 &+ $1.size }))
         let shown = kids.count > maxChildren + 1 ? Array(kids.prefix(maxChildren)) : kids
+        let colorKey = FolderColorKey.shared(for: tree)
         var items: [OrbExplorerItem] = shown.enumerated().map { index, kid in
             let node = tree.node(at: kid.ref)
             let share = Double(kid.size) / total
             let color: SIMD3<Float>
             switch colorMode {
             case .age, .status:      // these modes carry meaning: use the charts' own colours
-                color = linearRGB(ChartPalette.color(depth: 0, siblingIndex: index, angleFraction: 0, mode: colorMode,
+                color = linearRGB(ChartPalette.color(depth: 0, siblingIndex: index, mode: colorMode,
                                                      flags: node?.flags ?? [], modTime: node?.modTime ?? 0, isOther: false))
             case .folders:
-                color = linearRGB(palette[index % palette.count])
+                // The shared calm palette, from the item's place in the whole scan, so it keeps its color at any zoom.
+                let swatch = colorKey.swatch(of: kid.ref).linear
+                color = SIMD3(Float(swatch.red), Float(swatch.green), Float(swatch.blue))
             }
             return OrbExplorerItem(key: .node(kid.ref), ref: kid.ref, name: tree.name(of: kid.ref), size: kid.size, share: share,
                                    isDirectory: node?.isDirectory ?? false, isVirtual: node?.isVirtual ?? false, color: color,
@@ -113,6 +115,9 @@ struct OrbExplorerView: View {
     var canStepUp = false
     /// The item picked with a single click; it gets a ring.
     var selectedRef: NodeRef? = nil
+    /// Arrow keys (step, the refs the chart shows) and Return.
+    var onMove: (Int, [NodeRef]) -> Void = { _, _ in }
+    var onOpenSelection: () -> Void = {}
 
     var body: some View {
         let folder = OrbExplorerFolder.build(tree: tree, zoomRoot: zoomRoot, colorMode: colorMode, showLogicalSizes: showLogicalSizes)
@@ -128,6 +133,8 @@ struct OrbExplorerView: View {
                 },
                 stepUp: onStepUp,
                 escape: onEscape,
+                move: { onMove($0, folder.children.compactMap(\.ref)) },
+                openSelection: onOpenSelection,
                 stage: onStage,
                 explain: onExplain,
                 reveal: { FileActions.revealInFinder(path: tree.fullDiskPath(for: $0)) },
@@ -139,13 +146,12 @@ struct OrbExplorerView: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(folder.name), \(SizeFormatter.string(fromBytes: folder.size))")
         .accessibilityChildren {
-            Button("\(folder.name), \(SizeFormatter.string(fromBytes: folder.size)), Step Up") { onStepUp() }
-            ForEach(Array(folder.children.enumerated()), id: \.offset) { _, item in
-                Button("\(item.name), \(SizeFormatter.string(fromBytes: item.size)), \(Int((item.share * 100).rounded())) percent") {
-                    guard let ref = item.ref else { return }
-                    if item.isDirectory { onDrillDown(ref) } else { onSelect(ref) }
-                }
-            }
+            ChartAccessibleItems(
+                title: "\(folder.name), \(SizeFormatter.string(fromBytes: folder.size))",
+                items: folder.children.compactMap { item in
+                    item.ref.map { ChartItem(ref: $0, name: item.name, size: item.size, share: item.share, isDirectory: item.isDirectory) }
+                },
+                canStepUp: canStepUp, onSelect: onSelect, onOpen: onDrillDown, onStepUp: onStepUp)
         }
     }
 }
@@ -158,6 +164,9 @@ struct OrbExplorerActions {
     let stepUp: () -> Void
     /// Esc: clear the selection first, then go up.
     let escape: () -> Void
+    /// Arrow keys: -1 previous, +1 next item. Return opens the selected folder.
+    let move: (Int) -> Void
+    let openSelection: () -> Void
     let stage: (NodeRef) -> Void
     let explain: (NodeRef) -> Void
     let reveal: (NodeRef) -> Void
@@ -339,6 +348,17 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
 
     private let metalView = MTKView(frame: .zero, device: MTLCreateSystemDefaultDevice())
     private let labelLayer = CALayer()
+    /// A ring of arcs around the centre orb, one per child, as long as its share: the folder's makeup at a glance.
+    private let compositionLayer = CALayer()
+    private var compositionArcs: [(layer: CAShapeLayer, from: Float, to: Float)] = []
+    private var compositionColors: [NSColor] = []
+    /// The ring's extras: a faint track, a dotted outer ring turning the other way, and a comet circling the track.
+    private let trackLayer = CAShapeLayer()
+    private let tickLayer = CAShapeLayer()
+    private let cometLayer = CAShapeLayer()
+    /// How far the ring has turned (radians) and how much of it has drawn in (0...1) since the folder opened.
+    private var ringPhase: Double = 0
+    private var ringIntro: Double = 0
     /// A steady ring around the selected child orb.
     private let ringLayer = CAShapeLayer()
     private var selectedRef: NodeRef?
@@ -372,6 +392,8 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
         metalView.delegate = self
         if let device = metalView.device { renderer = OrbFieldRenderer(device: device, pixelFormat: metalView.colorPixelFormat) }
         addSubview(metalView)
+        compositionLayer.actions = ["sublayers": NSNull()]
+        layer?.addSublayer(compositionLayer)
         layer?.addSublayer(labelLayer)
         ringLayer.fillColor = nil
         ringLayer.strokeColor = NSColor.white.cgColor
@@ -450,6 +472,7 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
         hot = -1
         hideCard()
         rebuildLabels()
+        rebuildComposition()
         wake()
     }
 
@@ -519,6 +542,7 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         labelLayer.frame = bounds
+        compositionLayer.frame = bounds
         if let parent { layOut(keeping: parent); rebuildLabels() }
         wake()
     }
@@ -585,6 +609,131 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
     }
 
     /// The ring around the selected child orb, following it as it drifts.
+    private func rebuildComposition() {
+        compositionLayer.sublayers = nil
+        compositionArcs = []
+        compositionColors = []
+        ringIntro = reduceMotion ? 1 : 0
+        guard let folder else { return }
+        let none: [String: CAAction] = ["path": NSNull(), "hidden": NSNull(), "opacity": NSNull(), "lineWidth": NSNull(),
+                                        "position": NSNull(), "lineDashPhase": NSNull(), "shadowOpacity": NSNull()]
+
+        trackLayer.fillColor = nil
+        trackLayer.strokeColor = NSColor.white.withAlphaComponent(0.10).cgColor
+        trackLayer.lineWidth = 1
+        trackLayer.actions = none
+        compositionLayer.addSublayer(trackLayer)
+
+        tickLayer.fillColor = nil
+        tickLayer.strokeColor = NSColor.white.withAlphaComponent(0.32).cgColor
+        tickLayer.lineWidth = 2.5
+        tickLayer.lineCap = .round
+        tickLayer.lineDashPattern = [0.1, 9]
+        tickLayer.actions = none
+        compositionLayer.addSublayer(tickLayer)
+
+        let total = Float(max(1, folder.children.reduce(UInt64(0)) { $0 &+ $1.size }))
+        func encode(_ v: Float) -> CGFloat { CGFloat(v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1 / 2.4) - 0.055) }
+        var cursor: Float = 0
+        for item in folder.children {
+            let span = Float(item.size) / total
+            let arc = CAShapeLayer()
+            arc.fillColor = nil
+            arc.lineCap = .round
+            arc.lineWidth = 6
+            let color = NSColor(srgbRed: encode(item.color.x), green: encode(item.color.y), blue: encode(item.color.z), alpha: 1)
+            arc.strokeColor = color.cgColor
+            compositionColors.append(color)
+            // A soft glow in the arc's own color, so the ring reads as light, not paint.
+            arc.shadowColor = color.cgColor
+            arc.shadowRadius = 7
+            arc.shadowOpacity = 0.9
+            arc.shadowOffset = .zero
+            arc.actions = none
+            compositionLayer.addSublayer(arc)
+            compositionArcs.append((arc, cursor, cursor + span))
+            cursor += span
+        }
+
+        cometLayer.path = CGPath(ellipseIn: CGRect(x: -3.5, y: -3.5, width: 7, height: 7), transform: nil)
+        cometLayer.fillColor = NSColor.white.cgColor
+        cometLayer.shadowColor = NSColor.white.cgColor
+        cometLayer.shadowRadius = 6
+        cometLayer.shadowOpacity = 1
+        cometLayer.shadowOffset = .zero
+        cometLayer.actions = none
+        compositionLayer.addSublayer(cometLayer)
+    }
+
+    /// Keeps the ring around the centre orb, following it as it breathes and settles.
+    private func placeComposition() {
+        guard let parent, parent.alpha > 0.05, !compositionArcs.isEmpty else {
+            compositionLayer.isHidden = true
+            return
+        }
+        compositionLayer.isHidden = false
+        let radius = CGFloat(parent.r) + 24, cx = CGFloat(parent.sx), cy = CGFloat(parent.sy)
+        let fade = Float(parent.alpha)
+        // The ring is the glowing part: a strong halo in each arc's own color, in Light as well as Dark (the orbs
+        // themselves stay crisp in Light; only the ring glows).
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let glow: Float = dark ? 1.0 : 0.85, glowRadius: CGFloat = dark ? 11 : 10
+        let ink = dark ? NSColor.white : NSColor(srgbRed: 0.12, green: 0.2, blue: 0.4, alpha: 1)
+        trackLayer.strokeColor = ink.withAlphaComponent(dark ? 0.10 : 0.16).cgColor
+        tickLayer.strokeColor = ink.withAlphaComponent(dark ? 0.32 : 0.34).cgColor
+        cometLayer.fillColor = ink.cgColor
+        cometLayer.shadowColor = (dark ? ink : NSColor(srgbRed: 0.1, green: 0.55, blue: 1, alpha: 1)).cgColor
+        cometLayer.shadowRadius = 8
+
+        func circle(_ r: CGFloat) -> CGPath {
+            CGPath(ellipseIn: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2), transform: nil)
+        }
+        trackLayer.path = circle(radius)
+        trackLayer.opacity = fade
+        tickLayer.path = circle(radius + 15)
+        tickLayer.lineDashPhase = CGFloat(-ringPhase * 9 * Double(radius))     // turns the other way
+        tickLayer.opacity = fade * Float(ringIntro)
+
+        for (index, arc) in compositionArcs.enumerated() {
+            let gap = min(0.012, (arc.to - arc.from) * 0.3)
+            let a0 = Double(arc.from + gap / 2) * 2 * .pi + ringPhase
+            var a1 = Double(arc.to - gap / 2) * 2 * .pi + ringPhase
+            // Draw in: each arc grows in turn, clockwise from the top.
+            let drawn = max(0, min(1, ringIntro * 1.8 - Double(index) * 0.12))
+            a1 = a0 + (a1 - a0) * drawn
+            guard a1 > a0 + 0.001 else { arc.layer.isHidden = true; continue }
+            arc.layer.isHidden = false
+            let path = CGMutablePath()
+            let steps = max(2, Int((a1 - a0) / (2 * .pi / 180)))
+            for step in 0 ... steps {
+                let phi = a0 + (a1 - a0) * Double(step) / Double(steps)        // 0 at the top, clockwise
+                let point = CGPoint(x: cx + radius * CGFloat(sin(phi)), y: cy - radius * CGFloat(cos(phi)))
+                if step == 0 { path.move(to: point) } else { path.addLine(to: point) }
+            }
+            arc.layer.path = path
+            // Deeper arcs on a light window, so they hold against the pale sky.
+            let base = compositionColors[index]
+            let shown = dark ? base : (base.blended(withFraction: 0.35, of: .black) ?? base)
+            arc.layer.strokeColor = shown.cgColor
+            arc.layer.shadowColor = base.cgColor          // the halo is the bright neon color, even when the stroke is deeper
+            let isHot = hot == index
+            arc.layer.lineWidth = isHot ? 11 : 6
+            arc.layer.shadowOpacity = isHot ? min(1, glow + 0.1) : glow
+            arc.layer.shadowRadius = isHot ? glowRadius + 6 : glowRadius
+            arc.layer.opacity = fade * ((hot >= 0 && !isHot) ? 0.45 : 1)
+        }
+
+        // A comet circles the track once in about nine seconds.
+        if reduceMotion {
+            cometLayer.isHidden = true
+        } else {
+            let phi = ringPhase * 7
+            cometLayer.isHidden = false
+            cometLayer.position = CGPoint(x: cx + radius * CGFloat(sin(phi)), y: cy - radius * CGFloat(cos(phi)))
+            cometLayer.opacity = fade * Float(ringIntro)
+        }
+    }
+
     private func placeRing() {
         guard let selectedRef,
               let orb = children.first(where: { $0.item?.ref == selectedRef && $0.delay <= 0 && $0.alpha > 0.3 }) else {
@@ -605,6 +754,7 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         placeRing()
+        placeComposition()
         let view = bounds.insetBy(dx: 4, dy: 4)
         let center = stageCenter
         var circles: [(CGPoint, CGFloat)] = []
@@ -878,7 +1028,14 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
     }
 
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 { actions?.escape() } else { super.keyDown(with: event) }   // Esc goes up
+        let plain = event.modifierFlags.intersection([.command, .option, .control]).isEmpty
+        switch event.keyCode {
+        case 53: actions?.escape()                                           // Esc: clear the selection, then go up
+        case 123 where plain, 126 where plain: actions?.move(-1)                         // ← ↑ : the previous (bigger) item
+        case 124 where plain, 125 where plain: actions?.move(1)                          // → ↓ : the next item
+        case 36 where plain, 76 where plain: actions?.openSelection()                    // Return: open the selected folder
+        default: super.keyDown(with: event)
+        }
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -952,6 +1109,13 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
         let dt = reduceMotion ? 0 : Float(min(0.05, now - lastFrame))
         lastFrame = now
         clock += Double(dt)
+        // The ring turns slowly (and holds still under the pointer, so you can read it), and draws in on arrival.
+        if reduceMotion {
+            ringIntro = 1
+        } else {
+            if hot < 0 { ringPhase += Double(dt) * 0.10 }
+            ringIntro = min(1, ringIntro + Double(dt) / 1.6)
+        }
 
         let everyone = ([parent].compactMap { $0 }) + children + leaving
         everyone.forEach { $0.step(dt) }
@@ -960,6 +1124,8 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
 
         var instances: [OrbFieldInstance] = []
         let darkWindow = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        // Neon is made for a dark sky. On a light one the same colors turn pale and fuzzy, so the dots go much deeper.
+        let lightDepth: Float = darkWindow ? 1 : 0.34
         func add(_ orb: StageOrb) {
             guard orb.delay <= 0 else { return }
             let isParent = orb.role == .parent
@@ -978,10 +1144,11 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
                 var acc: Float = 0
                 let total = Float(max(1, folder.children.reduce(UInt64(0)) { $0 &+ $1.size }))
                 instance.sectorEnds = folder.children.map { acc += Float($0.size) / total; return acc }
-                instance.sectorColors = folder.children.map(\.color)
+                instance.sectorColors = folder.children.map { $0.color * lightDepth }
                 instance.hotSector = hot
             } else {
-                instance.tint = orb.item?.color
+                // On a light window the neon fills wash out against the sky, so the tint goes a shade deeper.
+                instance.tint = orb.item.map { $0.color * lightDepth }
                 let isHot = hot == orb.index && orb.role == .child
                 // On a light window the tint has to carry more, or the orbs wash into the sky.
                 instance.tintAmount = darkWindow ? (isHot ? 0.85 : 0.6) : (isHot ? 0.97 : 0.88)

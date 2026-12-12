@@ -217,8 +217,8 @@ final class OrbFieldRenderer {
         for (int i = 0; i < 10; i++) { if (i < O.sectorCount && sector < 0 && along < O.sectorEnds[i / 4][i % 4]) sector = i; }
         float3 color = dotColor(graze, O.dark);
         float alpha;
-        if (O.glow > 0.5) { color = linearFromSRGB(float3(0x7F, 0xD3, 0xFF) / 255.0); alpha = clamp((0.22 - facing) / 0.22, 0.0, 1.0) * (O.dark > 0.5 ? 0.03 : 0.04); }
-        else { alpha = mix(O.dark > 0.5 ? 0.16 : 0.3, 1.0, pow(graze, 0.8)) * mix(0.2, 1.0, pole) * mix(0.4, 1.0, front) * (O.dark > 0.5 ? 0.85 : 1.0)
+        if (O.glow > 0.5) { color = linearFromSRGB(float3(0x7F, 0xD3, 0xFF) / 255.0); alpha = clamp((0.22 - facing) / 0.22, 0.0, 1.0) * (O.dark > 0.5 ? 0.03 : 0.006); }   // a light window gets almost no haze: on pale sky it reads as glare
+        else { alpha = mix(O.dark > 0.5 ? 0.16 : 0.55, 1.0, pow(graze, 0.8)) * mix(0.2, 1.0, pole) * mix(0.4, 1.0, front) * (O.dark > 0.5 ? 0.85 : 1.0)
                        * mix(1.0, 0.65, smoothstep(0.9, 1.0, graze)); }   // the outermost edge-on dots, toned down
         if (sector >= 0 && O.glow < 0.5) {
             bool hot = sector == O.hotSector;
@@ -227,7 +227,8 @@ final class OrbFieldRenderer {
             if (O.hotSector >= 0) alpha *= hot ? 1.6 : 0.55;
         }
         if (O.tint.w > 0.0 && O.glow < 0.5) { color = mix(color, O.tint.rgb, O.tint.w); }
-        float size = 2.0 * O.dotRadius * O.radius * persp * (O.glow > 0.5 ? 3.0 : mix(0.55, 1.0, pole));
+        // On a light window the dots are drawn fuller, so big orbs read as solid shapes instead of a pale mist.
+        float size = 2.0 * O.dotRadius * O.radius * persp * (O.glow > 0.5 ? 3.0 : mix(0.55, 1.0, pole)) * (O.dark > 0.5 ? 1.0 : 1.4);
         alpha *= O.alpha;
         if (size < 1.5) { alpha *= size / 1.5; size = 1.5; }
         o.size = size + 1.0; o.pixels = size + 1.0; o.color = float4(color, min(alpha, 1.0));
@@ -248,30 +249,36 @@ enum OrbLayout {
     /// `sizes` are the children's sizes (any unit), biggest first. Fits the ring inside `width` × `height`,
     /// leaving room for a label under or over each child.
     static func place(sizes: [Float], width: Float, height: Float) -> (parentRadius: Float, children: [Slot]) {
-        var big = min(width, height) * 0.19
-        let gap: Float = 40, labelRoom: Float = 34
-        let maxSize = max(sizes.max() ?? 1, 1)
-        func radii(_ scale: Float) -> [Float] { sizes.map { max(9, scale * 0.42 * sqrt(max($0, 0) / maxSize)) } }
+        // Roomy on purpose: a generous gap between orbs and around the centre one, and labels that clear them.
+        var big = min(width, height) * 0.22
+        let gap: Float = 56, labelRoom: Float = 38
+        // Area follows share: the centre orb is the whole folder, so a child holding 78% of it is nearly as big
+        // as the orb. A small floor keeps the tiniest children visible and clickable.
+        let total = max(sizes.reduce(0, +), 1)
+        func radii(_ scale: Float) -> [Float] { sizes.map { max(13, scale * sqrt(max($0, 0) / total)) } }
         // Small children alternate onto an outer orbit, so a long tail doesn't crowd one tight ring.
         func distances(_ rs: [Float], _ scale: Float) -> [Float] {
             rs.enumerated().map { i, r in
-                let outer: Float = (i >= 3 && i % 2 == 1 && r < scale * 0.22) ? scale * 0.45 : 0
+                let outer: Float = (i >= 3 && i % 2 == 1 && r < scale * 0.18) ? scale * 0.38 : 0
                 return scale + gap + r + outer
             }
         }
-        var rs = radii(big), ds = distances(rs, big), angles: [Float] = []
+        // The centre orb is the hero: drawn a fifth bigger than the "whole" it stands for, with the ring around it.
+        let heroScale: Float = 1.22
+        var rs = radii(big), ds = distances(rs, big * heroScale), angles: [Float] = []
         for _ in 0..<8 {                                                  // shrink until everything fits the view
             rs = radii(big)
-            ds = distances(rs, big)
+            ds = distances(rs, big * heroScale)
             angles = balancedAngles(radii: rs, distances: ds, gap: gap)
-            let extentX = zip(zip(rs, ds), angles).map { rd, a in abs(cos(a)) * rd.1 + rd.0 }.max() ?? big
-            let extentY = zip(zip(rs, ds), angles).map { rd, a in abs(sin(a)) * rd.1 + rd.0 + labelRoom }.max() ?? big
-            let fit = min((width / 2 - 12) / max(extentX, big), (height / 2 - 8) / max(extentY, big + labelRoom))
+            let hero = big * heroScale
+            let extentX = zip(zip(rs, ds), angles).map { rd, a in abs(cos(a)) * rd.1 + rd.0 }.max() ?? hero
+            let extentY = zip(zip(rs, ds), angles).map { rd, a in abs(sin(a)) * rd.1 + rd.0 + labelRoom }.max() ?? hero
+            let fit = min((width / 2 - 12) / max(extentX, hero), (height / 2 - 8) / max(extentY, hero + labelRoom))
             if fit >= 1 { break }
             big *= max(0.6, fit)
         }
         let slots = zip(zip(rs, ds), angles).map { rd, a in Slot(x: cos(a) * rd.1, y: sin(a) * rd.1, radius: rd.0) }
-        return (big, slots)
+        return (big * heroScale, slots)
     }
 
     /// Angles (radians, 0 = right, clockwise on screen) for children of the given radii around a parent:

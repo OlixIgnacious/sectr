@@ -71,6 +71,8 @@ struct ShortcutsSheet: View {
         ("Charts", [
             ("Click", "Select an item"),
             ("Double-click", "Open a folder"),
+            ("← ↑ → ↓", "Move the selection through the items"),
+            ("Return", "Open the selected folder"),
             ("Esc", "Clear the selection, then go up a folder"),
             ("⌘↑", "Go up to the enclosing folder"),
             ("⌥⌘1 · ⌥⌘2 · ⌥⌘3", "Orbs · Sunburst · Treemap"),

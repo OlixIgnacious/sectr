@@ -61,6 +61,8 @@ public struct SunburstLayout: Equatable {
             return SunburstLayout(key: key, totalSize: 0, rings: Array(repeating: [], count: maxRings))
         }
 
+        // Colors come from where an item sits in the whole scan, so they don't change when you zoom.
+        let colorKey = FolderColorKey.shared(for: tree)
         var rings: [[SunburstWedge]] = Array(repeating: [], count: maxRings)
 
         struct QueueItem {
@@ -120,7 +122,6 @@ public struct SunburstLayout: Equatable {
                 let isVirt = node?.isVirtual ?? false
                 let isDataless = (node?.isDataless ?? false) || (node?.isDatalessDir ?? false)
                 let endAngle = min(item.endAngle, cursorAngle + wedgeAngle)
-                let midAngle = (cursorAngle + endAngle) * 0.5
 
                 let wedge = SunburstWedge(
                     id: "\(item.depth)-\(entry.ref.arenaID)-\(entry.ref.index)",
@@ -136,9 +137,9 @@ public struct SunburstLayout: Equatable {
                     isVirtual: isVirt,
                     isDataless: isDataless,
                     fillColor: ChartPalette.color(
-                        depth: item.depth,
+                        depth: colorKey.depthBelowTopLevel(of: entry.ref),
                         siblingIndex: siblingIdx,
-                        angleFraction: midAngle / (2.0 * .pi),
+                        folderSwatch: colorKey.swatch(of: entry.ref),
                         mode: colorMode,
                         flags: node?.flags ?? [],
                         modTime: node?.modTime ?? 0,
@@ -180,7 +181,6 @@ public struct SunburstLayout: Equatable {
                     fillColor: ChartPalette.color(
                         depth: item.depth,
                         siblingIndex: siblingIdx,
-                        angleFraction: ((cursorAngle + item.endAngle) * 0.5) / (2.0 * .pi),
                         mode: colorMode,
                         flags: [],
                         modTime: 0,
@@ -257,6 +257,8 @@ public struct TreemapRect: Equatable, Identifiable, Sendable {
     public let isDirectory: Bool
     public let isOther: Bool
     public let fillColor: Color
+    /// Dark text has more contrast on this fill than white does.
+    public let prefersDarkText: Bool
 }
 
 public struct TreemapLayout: Equatable {
@@ -294,11 +296,12 @@ public struct TreemapLayout: Equatable {
         var out: [TreemapRect] = []
         out.reserveCapacity(256)
 
+        let colorKey = FolderColorKey.shared(for: tree)   // zoom-independent colors
+
         func layoutChildren(
             of parentRef: NodeRef,
             in rect: CGRect,
-            depth: Int,
-            hueBase: Double
+            depth: Int
         ) {
             let children = tree.children(of: parentRef)
             var items: [(ref: NodeRef?, name: String, size: UInt64, node: FileNode?, isOther: Bool)] = []
@@ -337,18 +340,20 @@ public struct TreemapLayout: Equatable {
 
             for (idx, item) in kept.enumerated() {
                 guard idx < rectsForItems.count else { break }
-                let tileRect = rectsForItems[idx].insetBy(dx: 1.0, dy: 1.0)
+                let tileRect = rectsForItems[idx].insetBy(dx: 2.0, dy: 2.0)
                 guard tileRect.width >= 2.0, tileRect.height >= 2.0 else { continue }
 
                 let isDir = item.node?.isDirectory ?? false
                 let isVirt = item.node?.isVirtual ?? false
-                let frac = (Double(idx) + 0.5) / Double(max(1, kept.count))
-                let angleFrac = depth == 0 ? frac : (hueBase + (frac - 0.5) * 0.16)
+                // A real item takes its color from its place in the whole scan; the "Other" tile keeps its own.
+                let stableRef = item.isOther ? nil : item.ref
+                let swatch = stableRef.map { colorKey.swatch(of: $0) }
+                let colorDepth = stableRef.map { colorKey.depthBelowTopLevel(of: $0) } ?? depth
 
                 let color = ChartPalette.color(
-                    depth: depth,
+                    depth: colorDepth,
                     siblingIndex: idx,
-                    angleFraction: angleFrac,
+                    folderSwatch: swatch,
                     mode: colorMode,
                     flags: item.node?.flags ?? [],
                     modTime: item.node?.modTime ?? 0,
@@ -376,7 +381,8 @@ public struct TreemapLayout: Equatable {
                         isHeaderOnly: canRecurse,
                         isDirectory: isDir,
                         isOther: item.isOther,
-                        fillColor: color
+                        fillColor: color,
+                        prefersDarkText: color.prefersDarkText
                     )
                 )
 
@@ -388,13 +394,13 @@ public struct TreemapLayout: Equatable {
                         height: max(0, tileRect.height - headerHeight - 2)
                     )
                     if innerRect.width >= 12 && innerRect.height >= 12 {
-                        layoutChildren(of: childRef, in: innerRect, depth: depth + 1, hueBase: angleFrac)
+                        layoutChildren(of: childRef, in: innerRect, depth: depth + 1)
                     }
                 }
             }
         }
 
-        layoutChildren(of: zoomRoot, in: bounds, depth: 0, hueBase: 0.0)
+        layoutChildren(of: zoomRoot, in: bounds, depth: 0)
         return TreemapLayout(key: key, canvasSize: canvasSize, rects: out)
     }
 
@@ -472,23 +478,11 @@ public struct TreemapLayout: Equatable {
     }
 }
 
-// MARK: - Vivid Spectrum & Tonal Aesthetic Palettes
+// MARK: - Chart colors
 
+/// By Folder colors come from `FolderPalette` (SectrCore), shared by every chart and list; By Age and By Status
+/// are defined here.
 public enum ChartPalette {
-    // Curated high-contrast jewel/sunset-to-ocean stops, bright without harsh neon
-    private static let spectrumHues: [(h: Double, s: Double, b: Double)] = [
-        (0.98, 0.72, 0.90), // Coral Red
-        (0.06, 0.78, 0.94), // Tangerine
-        (0.12, 0.76, 0.94), // Warm Amber
-        (0.24, 0.60, 0.82), // Lime Moss
-        (0.42, 0.64, 0.78), // Emerald
-        (0.51, 0.68, 0.84), // Teal Cyan
-        (0.58, 0.72, 0.90), // Azure Blue
-        (0.67, 0.64, 0.88), // Indigo
-        (0.77, 0.60, 0.86), // Violet
-        (0.88, 0.64, 0.88)  // Rose Magenta
-    ]
-
     private static func hex(_ value: UInt32, shade: Double = 1) -> Color {
         Color(red: Double((value >> 16) & 0xFF) / 255 * shade, green: Double((value >> 8) & 0xFF) / 255 * shade,
               blue: Double(value & 0xFF) / 255 * shade)
@@ -527,46 +521,24 @@ public enum ChartPalette {
     public static func color(
         depth: Int,
         siblingIndex: Int,
-        angleFraction: Double = 0,
+        folderSwatch: FolderSwatch? = nil,
         mode: ChartColorMode,
         flags: NodeFlags,
         modTime: UInt32,
         isOther: Bool
     ) -> Color {
         if isOther {
-            return Color(white: 0.28).opacity(0.75)
+            return Color(red: 0.42, green: 0.47, blue: 0.60)
         }
         if flags.contains(.isVirtual) {
-            return Color(white: 0.36).opacity(0.65)
+            return Color(red: 0.36, green: 0.40, blue: 0.52)
         }
 
         switch mode {
         case .folders:
-            let clamped = angleFraction.truncatingRemainder(dividingBy: 1.0)
-            let normalized = clamped < 0 ? clamped + 1.0 : clamped
-            let scaled = normalized * Double(spectrumHues.count)
-            let idx0 = Int(floor(scaled)) % spectrumHues.count
-            let idx1 = (idx0 + 1) % spectrumHues.count
-            let t = scaled - floor(scaled)
-
-            let c0 = spectrumHues[idx0]
-            let c1 = spectrumHues[idx1]
-            // Interpolate hue across shortest arc around [0, 1)
-            var dh = c1.h - c0.h
-            if dh > 0.5 { dh -= 1.0 }
-            if dh < -0.5 { dh += 1.0 }
-            var hue = (c0.h + dh * t).truncatingRemainder(dividingBy: 1.0)
-            if hue < 0 { hue += 1.0 }
-
-            let baseSat = c0.s + (c1.s - c0.s) * t
-            let baseBri = c0.b + (c1.b - c0.b) * t
-
-            // Subtle depth progression & sibling contrast so nested rings and adjacent wedges pop crisply
-            let ringFactor = Double(depth) * 0.055
-            let siblingDelta = (siblingIndex % 2 == 0) ? 0.045 : -0.055
-            let sat = min(0.86, max(0.40, baseSat - Double(depth) * 0.035 + (siblingIndex % 3 == 0 ? 0.04 : 0.0)))
-            let bri = min(0.96, max(0.46, baseBri - ringFactor + siblingDelta))
-            return Color(hue: hue, saturation: sat, brightness: bri)
+            // The caller supplies the item's place in the scan (FolderColorKey.swatch); without one, a quiet grey.
+            guard let swatch = folderSwatch else { return Color(white: 0.45) }
+            return Color(.sRGB, red: swatch.red, green: swatch.green, blue: swatch.blue)
 
         case .age:
             let now = UInt32(max(0, Date().timeIntervalSince1970))
@@ -576,5 +548,53 @@ public enum ChartPalette {
         case .status:
             return statusColor(StatusCategory.category(flags: flags), depth: depth, siblingIndex: siblingIndex)
         }
+    }
+}
+
+
+// MARK: - Accessibility
+
+/// One item of the folder a chart shows, as VoiceOver and the keyboard see it. The charts draw with Metal
+/// or a Canvas, so they carry no accessible children of their own; this list stands in for them.
+struct ChartItem: Identifiable {
+    let ref: NodeRef
+    let name: String
+    let size: UInt64
+    let share: Double
+    let isDirectory: Bool
+    var id: NodeRef { ref }
+}
+
+/// The accessible stand-in for a chart: one button per item (activate = select, the "Open" action = go
+/// into a folder), plus a way back up.
+struct ChartAccessibleItems: View {
+    let title: String
+    let items: [ChartItem]
+    let canStepUp: Bool
+    let onSelect: (NodeRef) -> Void
+    let onOpen: (NodeRef) -> Void
+    let onStepUp: () -> Void
+
+    var body: some View {
+        if canStepUp {
+            Button("\(title), Step Up") { onStepUp() }
+        }
+        ForEach(items) { item in
+            Button("\(item.name), \(SizeFormatter.string(fromBytes: item.size)), \(Int((item.share * 100).rounded())) percent") {
+                onSelect(item.ref)
+            }
+            .accessibilityAction(named: "Open") { if item.isDirectory { onOpen(item.ref) } }
+        }
+    }
+}
+
+
+extension Color {
+    /// Whether black text reads better than white on this color (the WCAG contrast crossover, luminance ~0.179).
+    /// Resolved without an environment, so use it for opaque fills, not for material or dynamic colors.
+    var prefersDarkText: Bool {
+        let c = resolve(in: EnvironmentValues())
+        let luminance = 0.2126 * Double(c.linearRed) + 0.7152 * Double(c.linearGreen) + 0.0722 * Double(c.linearBlue)
+        return luminance > 0.179
     }
 }
