@@ -1,6 +1,7 @@
 import AppKit
 import MetalKit
 import SwiftUI
+import simd
 
 /// The sky behind the content: it follows the time of day where you are (dawn, day, dusk, night),
 /// with twinkling stars at night and light snow from December to February.
@@ -11,6 +12,8 @@ import SwiftUI
 struct SkyView: NSViewRepresentable {
     /// Snow from December to February (Settings ▸ Appearance).
     var snow = true
+    /// Each section of the app leans the sky toward its own colour; it fades between them.
+    var tint: SkyTintStyle = .none
 
     func makeCoordinator() -> SkyDriver { SkyDriver() }
 
@@ -19,18 +22,45 @@ struct SkyView: NSViewRepresentable {
         view.colorPixelFormat = .bgra8Unorm_srgb
         view.layer?.isOpaque = true
         context.coordinator.snowAllowed = snow
+        context.coordinator.tintStyle = tint
         context.coordinator.attach(to: view)
         return view
     }
 
     func updateNSView(_ view: DotOrbMTKView, context: Context) {
         context.coordinator.setSnowAllowed(snow, view: view)
+        context.coordinator.setTint(tint, view: view)
     }
 
     static func dismantleNSView(_ view: DotOrbMTKView, coordinator: SkyDriver) {
         coordinator.stop()
         view.isPaused = true
         view.delegate = nil
+    }
+}
+
+/// A section's mood. The sky keeps its time of day (stars at night, the glow low on one side) but leans toward
+/// these colours, so Overview, Growth Diff, Dev & AI Bloat and Apps each feel like their own place and Storage keeps
+/// the plain sky. Colours stay deep (dark) or pale (light) so text on them keeps its contrast.
+enum SkyTintStyle: Equatable {
+    case none, violet, cyan, emerald, rose
+
+    /// top, horizon and glow for the appearance, or nil for the plain sky.
+    func colors(dark: Bool) -> (top: SIMD3<Float>, horizon: SIMD3<Float>, glow: SIMD3<Float>)? {
+        func c(_ t: UInt32, _ h: UInt32, _ g: UInt32) -> (top: SIMD3<Float>, horizon: SIMD3<Float>, glow: SIMD3<Float>) {
+            (SkyLook.rgb(t), SkyLook.rgb(h), SkyLook.rgb(g))
+        }
+        switch (self, dark) {
+        case (.none, _): return nil
+        case (.violet, true): return c(0x0B0720, 0x2A1670, 0x7A4DFF)
+        case (.cyan, true): return c(0x02121A, 0x0C3550, 0x34B3E6)
+        case (.emerald, true): return c(0x03140F, 0x0B4A33, 0x2ADB8A)
+        case (.rose, true): return c(0x180612, 0x4A1238, 0xE0559F)
+        case (.rose, false): return c(0xF0D2E3, 0xFAEAF2, 0xEE9CC4)
+        case (.violet, false): return c(0xD6CCF5, 0xEEE8FF, 0xB9A2FF)
+        case (.cyan, false): return c(0xC4E6F4, 0xEAF7FC, 0x8FD6F0)
+        case (.emerald, false): return c(0xCDEBDD, 0xEDF8F2, 0x9ADDB8)
+        }
     }
 }
 
@@ -42,6 +72,15 @@ struct SkyLook: Equatable {
     var glowStrength: Float
     /// 0…1: how much of the night sky shows (stars).
     var stars: Float
+
+    /// This look leaning toward a section's colours (most of the way: the time of day still shows a little).
+    func tinted(_ style: SkyTintStyle, dark: Bool) -> SkyLook {
+        guard let c = style.colors(dark: dark) else { return self }
+        let lean: Float = 0.78
+        func m(_ x: SIMD3<Float>, _ y: SIMD3<Float>) -> SIMD3<Float> { x + (y - x) * lean }
+        return SkyLook(top: m(top, c.top), horizon: m(horizon, c.horizon), glow: m(glow, c.glow),
+                       glowStrength: max(glowStrength, dark ? 0.30 : 0.28), stars: stars)
+    }
 
     static func mix(_ a: SkyLook, _ b: SkyLook, _ t: Float) -> SkyLook {
         func m(_ x: SIMD3<Float>, _ y: SIMD3<Float>) -> SIMD3<Float> { x + (y - x) * t }
@@ -112,6 +151,10 @@ private struct SkyUniforms {
 @MainActor
 final class SkyDriver: NSObject, MTKViewDelegate {
     var snowAllowed = true
+    var tintStyle: SkyTintStyle = .none
+    /// The look on screen: it eases toward the tinted look so a change of section fades instead of jumping.
+    private var shown: SkyLook?
+    private var isFading = false
     private var pipeline: MTLRenderPipelineState?
     private var queue: MTLCommandQueue?
     private var isVisible = false
@@ -120,6 +163,7 @@ final class SkyDriver: NSObject, MTKViewDelegate {
     private var minuteTimer: Timer?
     private weak var view: MTKView?
     private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    private var lastFrameForFade = CACurrentMediaTime()
 
     func attach(to view: DotOrbMTKView) {
         self.view = view
@@ -143,6 +187,7 @@ final class SkyDriver: NSObject, MTKViewDelegate {
         }
         view.onAppearanceChange = { [weak self, weak view] in
             guard let self, let view else { return }
+            self.shown = nil              // the other appearance has other colours: no fade across them
             self.configure(view)
             view.needsDisplay = true      // a still sky (Reduce Motion, paused) must redraw now, not at the next minute
         }
@@ -163,6 +208,20 @@ final class SkyDriver: NSObject, MTKViewDelegate {
         snowAllowed = allowed
         configure(view)
         view.needsDisplay = true
+    }
+
+    func setTint(_ style: SkyTintStyle, view: MTKView) {
+        guard style != tintStyle else { return }
+        tintStyle = style
+        if reduceMotion {
+            shown = nil
+            view.needsDisplay = true
+        } else {
+            isFading = true
+            lastFrameForFade = CACurrentMediaTime()      // the last frame may be a second old: start the fade from zero
+            view.preferredFramesPerSecond = 30     // while it fades; configure() restores the slow rate
+            view.isPaused = !isVisible
+        }
     }
 
     func stop() {
@@ -198,7 +257,7 @@ final class SkyDriver: NSObject, MTKViewDelegate {
             return
         }
         view.enableSetNeedsDisplay = false
-        view.preferredFramesPerSecond = snowing ? 24 : (look.stars > 0.05 && isDark ? 12 : 1)
+        view.preferredFramesPerSecond = isFading ? 30 : (snowing ? 24 : (look.stars > 0.05 && isDark ? 12 : 1))
         view.isPaused = !isVisible
         if isVisible { lastFrame = CACurrentMediaTime() }
     }
@@ -221,7 +280,20 @@ final class SkyDriver: NSObject, MTKViewDelegate {
 
         let t = now
         let dark = isDark
-        let look = SkyLook.at(hour: t.hour, dayOfYear: t.dayOfYear, dark: dark)
+        let target = SkyLook.at(hour: t.hour, dayOfYear: t.dayOfYear, dark: dark).tinted(tintStyle, dark: dark)
+        var look = target
+        if !reduceMotion, let current = shown {
+            let k = Float(1 - exp(-min(0.1, nowTime - lastFrameForFade) * 5))
+            look = SkyLook.mix(current, target, k)
+            let gap = simd_length(look.top - target.top) + simd_length(look.horizon - target.horizon) + simd_length(look.glow - target.glow)
+            if isFading && gap < 0.004 {
+                isFading = false
+                look = target
+                configure(view)
+            }
+        }
+        lastFrameForFade = nowTime
+        shown = look
         let scale = Float(view.window?.backingScaleFactor ?? 2)
         var u = SkyUniforms(
             size: SIMD2(Float(view.drawableSize.width), Float(view.drawableSize.height)),

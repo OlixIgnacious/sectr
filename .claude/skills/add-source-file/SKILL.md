@@ -18,6 +18,7 @@ description: Register a new Swift file under SectrApp/ in the hand-maintained Se
 3. Build **both** schemes (`Sectr`, `Sectr App Store`); see CLAUDE.md for the commands.
 
 Notes
+- A file name with a `+` (for example `AppModel+Apps.swift`) must be quoted in the file reference (`path = "AppModel+Apps.swift";`): the script writes it bare and Xcode then can't read the project ("Unable to read project"). Fix that line by hand after running it.
 - Files in `Sources/SectrCore` or `Tests/` are SwiftPM targets: don't add them here.
 - The script refuses a file name that's already registered, and folders whose name matches more than one group. Edit by hand in those cases, following the same ID scheme, and keep IDs unique.
 - To remove a file: delete every line mentioning it (`grep -n Name.swift Sectr.xcodeproj/project.pbxproj`, six lines: two build files, one file ref, one group child, two Sources entries) and `git rm` the file. **Commit that together** with the code that stops using it, so every commit builds (see verify-commits).

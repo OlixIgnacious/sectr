@@ -9,15 +9,23 @@ public enum FeatureFlags {
 }
 
 public enum WorkspaceTab: String, CaseIterable, Sendable {
+    case overview = "Overview"
     case explorer = "Storage"
     case snapshots = "Growth Diff"
     case devBloat = "Dev & AI Bloat"
+    case apps = "Apps"
     case cloud = "Cloud & Audit"
 
     public static var visibleTabs: [WorkspaceTab] {
         FeatureFlags.cloudAuditEnabled
-            ? [.explorer, .snapshots, .devBloat, .cloud]
-            : [.explorer, .snapshots, .devBloat]
+            ? [.overview, .explorer, .devBloat, .apps, .cloud, .snapshots]
+            : [.overview, .explorer, .devBloat, .apps, .snapshots]
+    }
+
+    /// The key after ⌘ that jumps here: its place in the sidebar, counting Overview as 0.
+    public var shortcutKey: Character {
+        let index = Self.visibleTabs.firstIndex(of: self) ?? 0
+        return Character("\(index)")
     }
 }
 
@@ -187,6 +195,9 @@ public final class AppModel {
     public var storedScans: [StoredScanRecord] = []
     public var diffReport: SnapshotDiffReport?
     public var devBloatFindings: [DevBloatFinding] = []
+    /// The apps found in the scan, with their leftovers (see `refreshInstalledApps`).
+    public var installedApps: [InstalledApp] = []
+    var installedAppsFor: UUID?
     public var ollamaModels: [OllamaModelEntry] = []
     public var latestGrowthHeadline: String?
     public var cliCleanupResult: CLICleanupResult?
@@ -662,6 +673,16 @@ public final class AppModel {
         zoomRoot = ref
         selectedRef = ref
         rebuildBreadcrumbs(to: ref)
+    }
+
+    /// Open Storage on the folder that holds `ref` and select it, so it can be seen among its neighbours.
+    public func showInStorage(_ ref: NodeRef) {
+        guard let tree else { return }
+        activeTab = .explorer
+        let parent = tree.parentRef(of: ref) ?? ref
+        zoomRoot = parent
+        rebuildBreadcrumbs(to: parent)
+        selectedRef = ref
     }
 
     /// Arrow keys: move the selection through the items a chart is showing, in its order (biggest first).
