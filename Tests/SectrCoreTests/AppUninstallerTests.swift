@@ -134,6 +134,16 @@ struct AppUninstallerTests {
         #expect(apps.first?.dataBytes == 7_000_000)
     }
 
+    @Test("Apple apps people install themselves can go; an empty leftover folder isn't listed")
+    func realWorldFixes() {
+        #expect(AppUninstaller.blockedReason(bundleID: "com.apple.TransporterApp", diskPath: "/Applications/Transporter.app", home: home) == nil)
+        #expect(AppUninstaller.blockedReason(bundleID: "com.apple.configurator.ui", diskPath: "/Applications/Apple Configurator.app", home: home) == nil)
+        let t = tree([["Applications", "Word.app", "Contents"], ["Users", "sam", "Library", "Application Scripts", "com.microsoft.Word"]],
+                     sizes: [["Users", "sam", "Library", "Application Scripts", "com.microsoft.Word"]: 0])
+        let apps = AppUninstaller.installedApps(tree: t, homeDirectory: home, bundleInfo: infoFor(["Word.app": "com.microsoft.Word"]))
+        #expect(apps.first?.leftovers.isEmpty == true, "\(apps.first?.leftovers.map(\.diskPath) ?? [])")
+    }
+
     @Test("macOS's own apps stay; Apple apps people install, and everyone else's, can go")
     func whatCanBeRemoved() {
         #expect(AppUninstaller.blockedReason(bundleID: "com.apple.Safari", diskPath: "/Applications/Safari.app", home: home) != nil)

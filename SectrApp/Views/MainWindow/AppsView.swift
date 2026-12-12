@@ -84,7 +84,8 @@ public struct AppsView: View {
         let filtered = model.installedApps.filter { app in
             switch filter {
             case .all: true
-            case .unused: app.info.lastUsed.map { $0 < cutoff } ?? false
+            // No record of it being opened counts as unused: Spotlight has nothing for an app that was never launched.
+            case .unused: app.info.lastUsed.map { $0 < cutoff } ?? true
             case .big: app.size >= 1_000_000_000
             }
         }
@@ -319,7 +320,7 @@ public struct AppsView: View {
         if let last = app.info.lastUsed {
             parts.append("Opened \(last.formatted(.relative(presentation: .named)))")
         } else {
-            parts.append("Last opened unknown")
+            parts.append("No record of it being opened")
         }
         if !app.leftovers.isEmpty { parts.append("\(app.leftovers.count) leftover item\(app.leftovers.count == 1 ? "" : "s")") }
         return parts.joined(separator: " · ")
