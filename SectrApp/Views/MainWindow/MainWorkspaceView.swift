@@ -96,6 +96,9 @@ public struct MainWorkspaceView: View {
             }
         }
         .searchable(text: $model.searchQuery, placement: .toolbar, prompt: "Search files")
+        // The sky runs up behind the toolbar, so the top of the window is the same colour as the rest of it. With the
+        // sky turned off there is nothing behind it, so the toolbar keeps its own background.
+        .toolbarBackgroundVisibility(showsSky ? .hidden : .automatic, for: .windowToolbar)
     }
 
     /// Click to rescan the last location; the menu chooses something else to scan.
@@ -162,11 +165,18 @@ public struct MainWorkspaceView: View {
                     .font(.sectrCaption.weight(.semibold))
                     .textCase(.uppercase)
                     .tracking(0.6)
+                    .padding(.bottom, 8)
             }
         }
+        // Room above "Explore": the list sat tight under the toolbar.
+        .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: 14) }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(spacing: 6) {
-                diskOrbCard
+            VStack(spacing: 16) {
+                // Overview shows the same disk as a big ring, so the small card would only repeat it.
+                if model.activeTab != .overview {
+                    diskOrbCard
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)))
+                }
                 HStack {
                     SettingsLink {
                         Label("Settings", systemImage: "gearshape")
@@ -181,7 +191,8 @@ public struct MainWorkspaceView: View {
             }
             .padding(.horizontal, 12)
             .padding(.top, 8)
-            .padding(.bottom, 12)
+            .padding(.bottom, 22)
+            .animation(.smooth(duration: 0.25), value: model.activeTab == .overview)
         }
     }
 
@@ -209,7 +220,7 @@ public struct MainWorkspaceView: View {
         switch model.activeTab {
         case .explorer: return true
         case .cloud: return !FeatureFlags.cloudAuditEnabled
-        case .snapshots, .devBloat: return false
+        case .overview, .snapshots, .devBloat, .apps: return false
         }
     }
 
@@ -226,7 +237,7 @@ public struct MainWorkspaceView: View {
             // The day/night sky instead of a flat background.
             .background {
                 if showsSky {
-                    SkyView(snow: allowsSnow).ignoresSafeArea()
+                    SkyView(snow: allowsSnow, tint: model.activeTab.skyTint).ignoresSafeArea()
                 }
             }
             .overlay(alignment: .topTrailing) {
@@ -282,12 +293,16 @@ public struct MainWorkspaceView: View {
     @ViewBuilder
     private var workspaceContent: some View {
         switch model.activeTab {
+        case .overview:
+            OverviewView(model: model, capacity: diskCapacity, diskDetails: AnyView(diskDetailsContent))
         case .explorer:
             chartArea
         case .snapshots:
             SnapshotDiffView(model: model)
         case .devBloat:
             DevBloatView(model: model)
+        case .apps:
+            AppsView(model: model)
         case .cloud:
             if FeatureFlags.cloudAuditEnabled {
                 CloudSourcesView(model: model)
@@ -767,23 +782,28 @@ public struct MainWorkspaceView: View {
         }
         .buttonStyle(.plain)
         .sectrGlass(interactive: true, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .popover(isPresented: $showsDiskDetails, arrowEdge: .trailing) {
-            if let cap = diskCapacity {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Startup disk").font(.headline)
-                    Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
-                        detailRow("Capacity", SizeFormatter.string(fromBytes: cap.totalBytes))
-                        detailRow("Used", SizeFormatter.string(fromBytes: cap.usedBytes))
-                        detailRow("Available", SizeFormatter.string(fromBytes: cap.availableBytes))
-                    }
-                    .font(.callout)
-                    if let r = reconciliation { reconciliationBlock(r) }
-                }
-                .padding(16)
-            }
-        }
+        .popover(isPresented: $showsDiskDetails, arrowEdge: .trailing) { diskDetailsContent }
         .accessibilityLabel(diskUsageText ?? "Startup disk")
         .accessibilityHint("Shows capacity details")
+    }
+
+    /// Capacity, used and available, and why a scan can find less than the disk says: shown from the sidebar
+    /// card and from the Overview ring.
+    @ViewBuilder
+    private var diskDetailsContent: some View {
+        if let cap = diskCapacity {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Startup disk").font(.headline)
+                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
+                    detailRow("Capacity", SizeFormatter.string(fromBytes: cap.totalBytes))
+                    detailRow("Used", SizeFormatter.string(fromBytes: cap.usedBytes))
+                    detailRow("Available", SizeFormatter.string(fromBytes: cap.availableBytes))
+                }
+                .font(.callout)
+                if let r = reconciliation { reconciliationBlock(r) }
+            }
+            .padding(16)
+        }
     }
 
     private var diskUsedFraction: Double? {
@@ -1095,11 +1115,24 @@ struct AccessExplainerSheet: View {
 }
 
 private extension WorkspaceTab {
+    /// Each section's mood for the sky behind it; Storage keeps the plain sky.
+    var skyTint: SkyTintStyle {
+        switch self {
+        case .overview: .violet
+        case .explorer, .cloud: .none
+        case .snapshots: .cyan
+        case .devBloat: .emerald
+        case .apps: .rose
+        }
+    }
+
     var sidebarSymbol: String {
         switch self {
+        case .overview: "square.grid.2x2"
         case .explorer: "internaldrive"
         case .snapshots: "chart.line.uptrend.xyaxis"
         case .devBloat: "hammer"
+        case .apps: "square.stack.3d.up"
         case .cloud: "icloud"
         }
     }

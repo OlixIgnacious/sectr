@@ -78,7 +78,7 @@ struct ShortcutsSheet: View {
             ("⌥⌘1 · ⌥⌘2 · ⌥⌘3", "Orbs · Sunburst · Treemap"),
         ]),
         ("Sections", [
-            ("⌘1 · ⌘2 · ⌘3", "Storage · Growth Diff · Dev & AI Bloat"),
+            ("⌘0 · ⌘1 · ⌘2 · ⌘3 · ⌘4", "Overview · Storage · Dev & AI Bloat · Apps · Growth Diff"),
             ("⌘R", "Rescan"),
             ("⌘,", "Settings"),
         ]),

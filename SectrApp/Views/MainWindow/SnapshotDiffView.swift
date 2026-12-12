@@ -11,6 +11,18 @@ public struct SnapshotDiffView: View {
     @State private var showAll = false
     /// The full list of changes, one click from the charts.
     @State private var showsList = false
+    /// The scan under the pointer on the history chart.
+    @State private var hoverDate: Date?
+
+    /// Quick ranges for the "from" scan, so nobody has to find two scans in a menu.
+    enum RangePreset: String, CaseIterable, Identifiable {
+        case last = "Last scan"
+        case week = "7 days"
+        case month = "30 days"
+        case all = "All time"
+        var id: String { rawValue }
+        var days: Double? { self == .week ? 7 : self == .month ? 30 : nil }
+    }
 
     enum DiffFilter: String, CaseIterable {
         case all = "All"
@@ -90,15 +102,18 @@ public struct SnapshotDiffView: View {
                         }
                     }
                     .foregroundStyle(delta > 0 ? Color.sectrGrowth : delta < 0 ? Color.sectrShrink : Color.primary)
-                    Text("\(grew) folder\(grew == 1 ? "" : "s") grew · \(shrank) shrank or went away")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+                    HStack(spacing: 8) {
+                        countChip("\(grew) grew", symbol: "arrow.up.right", color: .sectrGrowth)
+                        countChip("\(shrank) shrank or went away", symbol: "arrow.down.right", color: .sectrShrink)
+                    }
+                    .padding(.top, 4)
                 }
                 Spacer(minLength: 10)
-                comparePickers
+                customMenu
             }
+            presetChips
             historyChart
-                .frame(height: 120)
+                .frame(height: 130)
             if let caption = historyCaption {
                 Text(caption)
                     .font(.sectrCaption)
@@ -128,31 +143,95 @@ public struct SnapshotDiffView: View {
         return "The line is the total size at every scan (\(SizeFormatter.signedString(fromDelta: change)) over \(span) day\(span == 1 ? "" : "s")). The headline counts only the two highlighted scans."
     }
 
-    /// "From [scan] to [scan]": menus that compare as soon as a scan is picked.
-    private var comparePickers: some View {
-        VStack(alignment: .trailing, spacing: 8) {
-            scanMenu("From", selection: $baselineID)
-            scanMenu("To", selection: $currentID)
+    private func countChip(_ text: String, symbol: String, color: Color) -> some View {
+        Label(text, systemImage: symbol)
+            .font(.sectrCaption.weight(.semibold))
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(color.opacity(0.16), in: Capsule())
+            .foregroundStyle(color)
+    }
+
+    // MARK: - Ranges
+
+    private var currentScan: StoredScanRecord? { model.storedScans.first { $0.id == currentID } }
+
+    /// Older scans of the same place as the current one, newest first.
+    private var olderScans: [StoredScanRecord] {
+        guard let current = currentScan else { return [] }
+        return model.storedScans
+            .filter { $0.rootPath == current.rootPath && $0.timestamp < current.timestamp }
+            .sorted { $0.timestamp > $1.timestamp }
+    }
+
+    /// The scan a preset compares with, or nil when there isn't one.
+    private func baseline(for preset: RangePreset) -> StoredScanRecord? {
+        guard let current = currentScan else { return nil }
+        let older = olderScans
+        switch preset {
+        case .last: return older.first
+        case .all: return older.last
+        case .week, .month:
+            guard let days = preset.days else { return nil }
+            let target = current.timestamp.addingTimeInterval(-days * 86_400)
+            // Only when the history reaches back about that far, so "30 days" never quietly means 3.
+            guard let oldest = older.last, current.timestamp.timeIntervalSince(oldest.timestamp) >= days * 86_400 * 0.7 else { return nil }
+            return older.min { abs($0.timestamp.timeIntervalSince(target)) < abs($1.timestamp.timeIntervalSince(target)) }
         }
     }
 
-    private func scanMenu(_ title: String, selection: Binding<Int64?>) -> some View {
-        let chosen = model.storedScans.first { $0.id == selection.wrappedValue }
-        return HStack(spacing: 8) {
-            Text(title)
-                .font(.sectrCaption)
-                .foregroundStyle(.secondary)
-            Menu {
-                ForEach(model.storedScans) { scan in
-                    Button(scanLabel(scan)) { selection.wrappedValue = scan.id }
+    private var activePreset: RangePreset? {
+        RangePreset.allCases.first { baseline(for: $0)?.id == baselineID }
+    }
+
+    private var presetChips: some View {
+        HStack(spacing: 4) {
+            ForEach(RangePreset.allCases) { preset in
+                let target = baseline(for: preset)
+                Button {
+                    if let target { withAnimation(.smooth(duration: 0.25)) { baselineID = target.id } }
+                } label: {
+                    Text(preset.rawValue)
+                        .font(.callout.weight(activePreset == preset ? .semibold : .regular))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background { if activePreset == preset { Capsule().fill(Color.accentColor.opacity(0.85)) } }
+                        .foregroundStyle(activePreset == preset ? .white : (target == nil ? Color.secondary.opacity(0.5) : .primary))
+                        .contentShape(Capsule())
                 }
-            } label: {
-                Text(chosen.map(scanLabel) ?? "Choose a scan")
-                    .font(.callout)
+                .buttonStyle(.plain)
+                .disabled(target == nil)
+                .help(target == nil ? "Not enough scan history for this yet" : "Compare with the scan from \(target!.timestamp.formatted(date: .abbreviated, time: .omitted))")
             }
-            .menuStyle(.button)
-            .fixedSize()
         }
+        .padding(4)
+        .sectrGlass()
+    }
+
+    /// Any two scans, for a comparison the quick ranges don't cover.
+    private var customMenu: some View {
+        Menu {
+            Menu("From") {
+                Picker("From", selection: $baselineID) {
+                    ForEach(model.storedScans) { Text(scanLabel($0)).tag(Optional($0.id)) }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            }
+            Menu("To") {
+                Picker("To", selection: $currentID) {
+                    ForEach(model.storedScans) { Text(scanLabel($0)).tag(Optional($0.id)) }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            }
+        } label: {
+            Label(activePreset == nil ? "Custom range" : "Choose scans…", systemImage: "calendar")
+                .font(.callout)
+        }
+        .menuStyle(.button)
+        .fixedSize()
+        .help("Pick any two scans to compare")
     }
 
     /// Total size of each recorded scan of this location, with the two compared scans marked.
@@ -176,6 +255,25 @@ public struct SnapshotDiffView: View {
                 LineMark(x: .value("Scan", scan.timestamp), y: .value("Size", Double(scan.totalAllocated) / 1e9))
                     .foregroundStyle(Color.accentColor)
                     .interpolationMethod(.monotone)
+                if scan.id == nearestHover(in: points)?.id {
+                    RuleMark(x: .value("Scan", scan.timestamp))
+                        .foregroundStyle(Color.primary.opacity(0.25))
+                        .annotation(position: .top, spacing: 4, overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) {
+                            VStack(spacing: 1) {
+                                Text(scan.timestamp.formatted(date: .abbreviated, time: .shortened))
+                                    .font(.sectrCaption)
+                                    .foregroundStyle(.secondary)
+                                Text(SizeFormatter.string(fromBytes: scan.totalAllocated))
+                                    .font(.callout.weight(.semibold).monospacedDigit())
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        }
+                    PointMark(x: .value("Scan", scan.timestamp), y: .value("Size", Double(scan.totalAllocated) / 1e9))
+                        .foregroundStyle(Color.primary)
+                        .symbolSize(70)
+                }
                 if scan.id == baselineID || scan.id == currentID {
                     PointMark(x: .value("Scan", scan.timestamp), y: .value("Size", Double(scan.totalAllocated) / 1e9))
                         .foregroundStyle(scan.id == currentID ? Color.orange : Color.secondary)
@@ -205,7 +303,14 @@ public struct SnapshotDiffView: View {
             }
         }
         .chartYScale(domain: floor ... (high + pad))
+        .chartXSelection(value: $hoverDate)
         .accessibilityLabel("Total size over \(points.count) scans")
+    }
+
+    /// The scan closest to the pointer on the history chart, while it is over it.
+    private func nearestHover(in points: [StoredScanRecord]) -> StoredScanRecord? {
+        guard let hoverDate else { return nil }
+        return points.min { abs($0.timestamp.timeIntervalSince(hoverDate)) < abs($1.timestamp.timeIntervalSince(hoverDate)) }
     }
 
     private func notice(_ text: String) -> some View {
