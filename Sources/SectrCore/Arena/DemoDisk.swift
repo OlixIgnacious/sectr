@@ -64,6 +64,10 @@ public enum DemoDisk {
                             .folder("pip", days: 18, [.many("wheel", "whl", 80, 0.9, days: 18)]),
                             .folder("ms-playwright", days: 25, [.many("browser", "bin", 6, 1.1, days: 25)]),
                             .folder("com.apple.Safari", days: 1, [.many("cache", "db", 40, 0.4, days: 1)]),
+                            .folder("com.tinyspeck.slackmacgap", days: 3, [.many("cache", "bin", 90, 0.9, days: 3)]),
+                            .folder("com.figma.Desktop", days: 8, [.many("cache", "bin", 40, 0.3, days: 8)]),
+                            .folder("com.microsoft.VSCode", days: 4, [.many("cache", "bin", 70, 0.7, days: 4)]),
+                            .folder("org.blenderfoundation.blender", days: 75, [.many("cache", "bin", 20, 0.4, days: 75)]),
                         ]),
                         .folder("Containers", days: 1, [
                             .folder("com.docker.docker", days: 1, [.folder("Data", days: 1, [
@@ -80,6 +84,13 @@ public enum DemoDisk {
                             .folder("Slack", days: 1, [.many("cache", "db", 120, 1.2, days: 1)]),
                             .folder("Code", days: 2, [.many("state", "db", 80, 0.8, days: 2)]),
                             .folder("Blender", days: 75, [.many("asset", "blend", 40, 0.6, days: 75)]),
+                            .folder("Figma", days: 8, [.many("cache", "db", 60, 0.35, days: 8)]),
+                            .folder("Spotify", days: 1, [.many("persistent", "file", 80, 0.5, days: 1)]),
+                            .folder("com.tinyspeck.slackmacgap", days: 3, [.many("state", "db", 30, 0.2, days: 3)]),
+                        ]),
+                        .folder("Preferences", days: 1, [
+                            .file("com.tinyspeck.slackmacgap.plist", 0.00002, days: 3), .file("com.figma.Desktop.plist", 0.00001, days: 8),
+                            .file("com.microsoft.VSCode.plist", 0.00001, days: 4), .file("org.blenderfoundation.blender.plist", 0.00001, days: 75),
                         ]),
                         .folder("Mobile Documents", days: 3, [.folder("com~apple~CloudDocs", days: 3, [.many("document", "pages", 300, 6.2, days: 3)])]),
                         .folder("Mail", days: 1, [.many("mailbox", "mbox", 60, 4.4, days: 1)]),
@@ -213,6 +224,19 @@ public enum DemoDisk {
             timestamp: Date(timeIntervalSince1970: nowSeconds), fdaGranted: true, isFullDataVolume: true,
             scanDurationSeconds: 28.6 + w * 0.7, localSnapshotCount: 0
         ), enableCloneAccounting: false).snapshot
+    }
+
+    /// Invented bundle identifiers for the demo apps (they have no real Info.plist), so the uninstaller can match
+    /// their leftovers.
+    public static func bundleID(forApp file: String) -> String? {
+        [
+            "Xcode.app": "com.apple.dt.Xcode", "Final Cut Pro.app": "com.apple.FinalCut", "Logic Pro.app": "com.apple.logic10",
+            "Adobe Photoshop 2026.app": "com.adobe.Photoshop", "Microsoft Word.app": "com.microsoft.Word",
+            "Docker.app": "com.docker.docker", "Google Chrome.app": "com.google.Chrome", "Blender.app": "org.blenderfoundation.blender",
+            "Visual Studio Code.app": "com.microsoft.VSCode", "Slack.app": "com.tinyspeck.slackmacgap", "Figma.app": "com.figma.Desktop",
+            "Spotify.app": "com.spotify.client", "Ollama.app": "com.electron.ollama", "UTM.app": "com.utmapp.UTM",
+            "Things 3.app": "com.culturedcode.ThingsMac",
+        ][file]
     }
 
     indirect enum Item {
