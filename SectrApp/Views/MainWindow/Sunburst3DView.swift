@@ -227,9 +227,6 @@ private enum Cake {
     static let hubRadius: Float = 0.235
     static let ringWidth: Float = (1 - 0.25) / Float(SunburstLayout.maxRings)
     static let hubHeight: Float = 0.30
-    /// The hub sphere: a little smaller than the hole, resting low enough to sit in it.
-    static let sphereRadius: Float = 0.205
-    static let sphereCentre: Float = 0.17
     static let radialGap: Float = 0.011
     static let angularGap: Float = 0.014            // world units along the arc
 
@@ -279,22 +276,7 @@ private enum Cake {
             }
         }
 
-        // The hub: a glossy sphere sitting in the hole at the middle of the rings (id -1, which the shader lights
-        // as a sphere: soft diffuse, a specular highlight, a rim light and a blue-to-violet gradient).
-        let stacks = 28, slices = 56
-        func spherePoint(_ theta: Float, _ phi: Float) -> SunburstVertex {
-            let n = SIMD3(sin(theta) * sin(phi), sin(theta) * cos(phi), cos(theta))
-            return SunburstVertex(position: SIMD4(n * sphereRadius + SIMD3(0, 0, sphereCentre), -1),
-                                  normal: SIMD4(n, 0), color: SIMD4(0.10, 0.55, 1.0, 1))
-        }
-        for i in 0 ..< stacks {
-            let t0 = Float(i) / Float(stacks) * .pi, t1 = Float(i + 1) / Float(stacks) * .pi
-            for j in 0 ..< slices {
-                let p0 = Float(j) / Float(slices) * 2 * .pi, p1 = Float(j + 1) / Float(slices) * 2 * .pi
-                let a = spherePoint(t0, p0), b = spherePoint(t0, p1), c = spherePoint(t1, p1), d = spherePoint(t1, p0)
-                vertices.append(contentsOf: [a, b, c, a, c, d])
-            }
-        }
+        // The core is left blank on purpose: just the hole in the middle of the rings, with the folder's name in it.
 
         for (depth, ring) in layout.rings.enumerated() where depth < SunburstLayout.maxRings {
             let ri = inner(depth), ro = outer(depth)
@@ -373,11 +355,7 @@ final class Sunburst3DNSView: NSView, MTKViewDelegate {
         titleField.alignment = .center
         titleField.maximumNumberOfLines = 2
         titleField.lineBreakMode = .byTruncatingMiddle
-        let shadow = NSShadow()
-        shadow.shadowBlurRadius = 4
-        shadow.shadowColor = NSColor.black.withAlphaComponent(0.6)
-        titleField.shadow = shadow
-        titleField.setAccessibilityElement(false)
+        titleField.setAccessibilityElement(false)    // the text carries its own halo (see updateTitle)
         addSubview(titleField)
 
         guard let device = metalView.device else { return }
@@ -491,21 +469,24 @@ final class Sunburst3DNSView: NSView, MTKViewDelegate {
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
         paragraph.lineBreakMode = .byTruncatingMiddle
+        // White on a dark window, dark ink on a light one, each with a halo of the opposite tone.
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let ink = dark ? NSColor.white : NSColor(white: 0.1, alpha: 1)
         let shadow = NSShadow()
-        shadow.shadowColor = NSColor.black.withAlphaComponent(0.75)
+        shadow.shadowColor = (dark ? NSColor.black : NSColor.white).withAlphaComponent(0.75)
         shadow.shadowBlurRadius = 4
         shadow.shadowOffset = .zero
         let text = NSMutableAttributedString(string: titleText.0 + "\n", attributes: [
-            .font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: NSColor.white, .paragraphStyle: paragraph, .shadow: shadow])
+            .font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: ink, .paragraphStyle: paragraph, .shadow: shadow])
         text.append(NSAttributedString(string: titleText.1, attributes: [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular),
-            .foregroundColor: NSColor.white.withAlphaComponent(0.85), .paragraphStyle: paragraph, .shadow: shadow]))
+            .foregroundColor: ink.withAlphaComponent(0.85), .paragraphStyle: paragraph, .shadow: shadow]))
         titleField.attributedStringValue = text
         placeTitle()
     }
 
     private func placeTitle() {
-        let top = project(SIMD3(0, 0, Cake.sphereCentre * max(rise, 0.01)))
+        let top = project(SIMD3(0, 0, 0))     // the middle of the hole, on the floor
         let width: CGFloat = 150, height: CGFloat = 36
         let frame = CGRect(x: top.x - width / 2, y: top.y - height / 2, width: width, height: height).integral
         if titleField.frame != frame { titleField.frame = frame }
@@ -736,7 +717,7 @@ final class Sunburst3DNSView: NSView, MTKViewDelegate {
 
     struct V { float4 position; float4 normal; float4 color; };
     struct U { float4x4 viewProjection; float rotation; float rise; float hovered; float lift; float dark; float selected; float p1; float p2; };
-    struct Out { float4 position [[position]]; float3 normal; float3 color; float hot; float height; float sphere; };
+    struct Out { float4 position [[position]]; float3 normal; float3 color; float hot; float height; };
 
     vertex Out cakeVertex(uint id [[vertex_id]], const device V *vertices [[buffer(0)]], constant U &u [[buffer(1)]]) {
         V v = vertices[id];
@@ -748,34 +729,19 @@ final class Sunburst3DNSView: NSView, MTKViewDelegate {
         float c = cos(u.rotation), s = sin(u.rotation);
         float3 q = float3(p.x * c - p.y * s, p.x * s + p.y * c, p.z);
         float3 n = v.normal.xyz;
-        float isSphere = v.position.w < -0.5 ? 1.0 : 0.0;
-        // The cake turns, but the sphere is lit from a fixed side, so its normals stay put.
-        float3 nn = isSphere > 0.5 ? n : float3(n.x * c - n.y * s, n.x * s + n.y * c, n.z);
+        float3 nn = float3(n.x * c - n.y * s, n.x * s + n.y * c, n.z);
         Out o;
         o.position = u.viewProjection * float4(q, 1.0);
         o.normal = nn;
         o.color = v.color.rgb;
         o.hot = max(hot, chosen * 0.8);
         o.height = p.z;
-        o.sphere = isSphere;
         return o;
     }
 
     fragment float4 cakeFragment(Out in [[stage_in]], constant U &u [[buffer(1)]]) {
         float3 n = normalize(in.normal);
         float3 light = normalize(float3(-0.45, -0.55, 0.85));
-        if (in.sphere > 0.5) {
-            // A glossy sphere: wrapped diffuse, a tight specular highlight, a cool rim, and colour that drifts
-            // from electric blue on top to violet underneath.
-            float3 view = normalize(float3(0.0, -0.6, 0.8));
-            float diff = max(dot(n, light), 0.0);
-            float3 base = mix(float3(0.34, 0.18, 1.0), float3(0.06, 0.62, 1.0), saturate(n.z * 0.6 + 0.55));
-            float3 col = base * (0.42 + 0.78 * diff);
-            float spec = pow(max(dot(n, normalize(light + view)), 0.0), 70.0);
-            float fres = pow(1.0 - max(dot(n, view), 0.0), 3.0);
-            col += spec * float3(1.0) + fres * float3(0.30, 0.75, 1.0) * 0.7;
-            return float4(col, 1.0);
-        }
         float diffuse = max(dot(n, light), 0.0);
         float top = step(0.9, n.z);
         // Tops catch the light; walls stay a little darker so the steps read.
