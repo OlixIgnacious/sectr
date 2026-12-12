@@ -38,7 +38,7 @@ struct DemoDiskTests {
 
     @Test("Sectr's own Dev & AI Bloat rules find its caches")
     func bloat() {
-        let findings = DevBloatScanner.scan(tree: FileTree(snapshot: DemoDisk.snapshot()))
+        let findings = DevBloatScanner.scan(tree: FileTree(snapshot: DemoDisk.snapshot()), homeDirectory: DemoDisk.home)
         let rules = Set(findings.map(\.ruleName))
         let categories = Set(findings.map(\.category))
         #expect(categories == Set(BloatCategory.allCases), "categories: \(categories)")
