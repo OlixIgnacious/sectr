@@ -65,6 +65,7 @@ public enum AppUninstaller {
         "com.apple.dt.Xcode", "com.apple.iMovieApp", "com.apple.garageband10", "com.apple.iWork.Keynote",
         "com.apple.iWork.Pages", "com.apple.iWork.Numbers", "com.apple.FinalCut", "com.apple.logic10",
         "com.apple.motionapp", "com.apple.CompressorApp", "com.apple.mainstage3", "com.apple.TestFlight",
+        "com.apple.TransporterApp", "com.apple.configurator.ui", "com.apple.Playgrounds",
     ]
 
     /// Every `.app` in /Applications and ~/Applications (and one folder level inside them, for suites that keep
@@ -132,6 +133,7 @@ public enum AppUninstaller {
                   // What the Review List would refuse is not offered (cookies, for one), so the sizes shown add up.
                   DeletionGuard.protectionReason(forPath: path, homeDirectory: home) == nil else { return }
             let size = tree.allocatedSize(of: ref)
+            guard size > 0 else { return }            // an empty folder (Application Scripts often is) is only noise
             found.append(AppLeftover(kind: kind, diskPath: tree.fullDiskPath(for: ref), size: size))
         }
         func addChildren(_ kind: String, of dir: String, where matches: (String) -> Bool) {
