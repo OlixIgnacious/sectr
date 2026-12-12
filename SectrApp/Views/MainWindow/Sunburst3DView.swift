@@ -233,9 +233,10 @@ private enum Cake {
     static func inner(_ depth: Int) -> Float { 0.25 + Float(depth) * ringWidth + radialGap }
     static func outer(_ depth: Int) -> Float { 0.25 + Float(depth + 1) * ringWidth - radialGap }
 
-    /// Rings step down outward; a bigger share of its parent stands a little taller.
-    static func height(depth: Int, share: Double) -> Float {
-        0.07 + Float(SunburstLayout.maxRings - 1 - depth) * 0.035 + Float(min(1, max(0, share))) * 0.09
+    /// Rings step down outward like a tiered cake, and every wedge in a ring stands the same height: the
+    /// angle already says how big it is, and a second (height) signal for the same number only adds noise.
+    static func height(depth: Int) -> Float {
+        0.07 + Float(SunburstLayout.maxRings - 1 - depth) * 0.035 + 0.045
     }
 
     /// The wedges flattened in ring order, so a vertex's wedge index finds its wedge.
@@ -291,7 +292,7 @@ private enum Cake {
                 wedges.append(wedge)
                 let fill = color(wedge.fillColor)
                 colors.append(SIMD3(fill.x, fill.y, fill.z))
-                block(ri: ri, ro: ro, a0: a0, a1: a1, h: height(depth: depth, share: wedge.shareOfParent), c: fill, id: id)
+                block(ri: ri, ro: ro, a0: a0, a1: a1, h: height(depth: depth), c: fill, id: id)
             }
         }
         return (vertices, wedges, colors)
@@ -442,7 +443,7 @@ final class Sunburst3DNSView: NSView, MTKViewDelegate {
         let aspect = Float(max(size.width, 1) / max(size.height, 1))
         let t = tan(fov / 2)
         // Far enough that the whole cake fits, across and up-down (tilted, it's shorter than it is wide).
-        let distance = max(1.16 / (t * min(aspect, 1.4)), 0.98 / t)
+        let distance = max(1.2 / (t * min(aspect, 1.4)), 1.16 / t)
         let eye = SIMD3<Float>(0, -distance * cos(elevation), distance * sin(elevation))
         let centre = SIMD3<Float>(0, 0.02, 0.08)
         return Self.perspective(fovy: fov, aspect: aspect, near: 0.1, far: 20) * Self.lookAt(eye: eye, centre: centre, up: SIMD3(0, 0, 1))
@@ -532,14 +533,14 @@ final class Sunburst3DNSView: NSView, MTKViewDelegate {
         for (depth, ring) in layout.rings.enumerated() where depth < SunburstLayout.maxRings {
             defer { offset += ring.count }
             // Try the tallest height a wedge in this ring can have, then check against that wedge's own height.
-            for candidateHeight in [Cake.height(depth: depth, share: 1), Cake.height(depth: depth, share: 0)] {
+            for candidateHeight in [Cake.height(depth: depth)] {
                 let first = hitPlane(candidateHeight * rise + lift)
                 guard first.r >= Cake.inner(depth), first.r <= Cake.outer(depth) else { continue }
                 guard let local = ring.firstIndex(where: { first.angle >= Float($0.startAngle) && first.angle <= Float($0.endAngle) }) else { continue }
                 let index = wedgeIndex(of: ring[local])
                 guard let index else { continue }
                 let ownLift: Float = index == hovered ? lift : 0
-                let own = hitPlane(Cake.height(depth: depth, share: ring[local].shareOfParent) * rise + ownLift)
+                let own = hitPlane(Cake.height(depth: depth) * rise + ownLift)
                 if own.r >= Cake.inner(depth), own.r <= Cake.outer(depth),
                    own.angle >= Float(ring[local].startAngle), own.angle <= Float(ring[local].endAngle),
                    own.t < (best?.t ?? .infinity) {
