@@ -41,6 +41,7 @@ Pointer events (global points = window origin + window-relative points):
 ```
 build/tools/sectr-pointer move  X Y    # hover: orb cards, sunburst lift, tooltips
 build/tools/sectr-pointer click X Y
+build/tools/sectr-pointer doubleclick X Y   # a real double click: the first click selects, the second opens a folder
 build/tools/sectr-pointer glide X Y    # eased 0.7 s move from where the pointer is, for recordings
 build/tools/sectr-pointer glideclick X Y
 ```

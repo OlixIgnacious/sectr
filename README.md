@@ -13,7 +13,7 @@
 
 **[sectr.one](https://sectr.one)** &nbsp;·&nbsp; [Download](https://github.com/OlixIgnacious/sectr/releases/latest) &nbsp;·&nbsp; [What's New](https://sectr.one/changelog/) &nbsp;·&nbsp; [Support](https://sectr.one/support/) &nbsp;·&nbsp; [Privacy](https://sectr.one/privacy/)
 
-<img src="assets/screenshots/hero.gif" alt="Sectr showing a Mac's disk as drifting orbs: hovering Users shows its size, clicking opens it and clicking the centre comes back out, then the view switches to the 3D sunburst" width="800" />
+<img src="assets/screenshots/hero.gif" alt="Sectr showing a Mac's disk as drifting orbs: hovering Users shows its size, double-clicking opens it and clicking the centre comes back out, then the view switches to the 3D sunburst" width="800" />
 
 </div>
 
