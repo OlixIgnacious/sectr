@@ -111,12 +111,13 @@ public enum KnownLocations {
     }
 
     /// The home folder at the start of `path` when it belongs to another account: /Users/<name>, or the same
-    /// shape on another disk (/Volumes/<disk>/Users/<name>). The shared folder is not a home.
+    /// shape on another disk (/Volumes/<disk>/Users/<name>). The shared folder and the folder macOS keeps deleted
+    /// accounts in are not homes.
     static func accountHomeRoot(of path: String) -> String? {
         let parts = path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
         var depth = 0
         if parts.first == "Users" { depth = 1 } else if parts.count >= 3, parts[0] == "Volumes", parts[2] == "Users" { depth = 3 }
-        guard depth > 0, parts.count > depth, parts[depth] != "Shared", !parts[depth].hasPrefix(".") else { return nil }
+        guard depth > 0, parts.count > depth, parts[depth] != "Shared", parts[depth] != "Deleted Users", !parts[depth].hasPrefix(".") else { return nil }
         return "/" + parts[0...depth].joined(separator: "/")
     }
 
@@ -168,6 +169,15 @@ public enum KnownLocations {
             return KnownLocation(note: "Your Messages history and attachments. To save space, use Messages ▸ Settings to keep messages for less time.", verdict: .keep, createdBy: "Messages")
         case "Library/Developer/Xcode/DerivedData":
             return KnownLocation(note: "Xcode's build products, indexes and logs for each project. Xcode rebuilds them the next time you build.", verdict: .regenerates, createdBy: "Xcode")
+        case "Library/Developer/Xcode/DerivedData/ModuleCache.noindex":
+            return KnownLocation(note: "Xcode's cache of compiled system modules. Xcode rebuilds it on the next build, so that first build is a little slower.",
+                                 verdict: .regenerates, createdBy: "Xcode")
+        case "Library/Developer/Xcode/iOS Device Logs":
+            return KnownLocation(note: "Logs Xcode copied from connected iPhones and iPads. Safe to remove, though they help when troubleshooting a crash on a device.",
+                                 verdict: .regenerates, createdBy: "Xcode")
+        case "Library/Developer/Xcode/watchOS DeviceSupport", "Library/Developer/Xcode/tvOS DeviceSupport", "Library/Developer/Xcode/visionOS DeviceSupport":
+            return KnownLocation(note: "Debugging symbols Xcode copied from connected devices. Xcode copies them again when a device next connects.",
+                                 verdict: .regenerates, createdBy: "Xcode")
         case "Library/Developer/Xcode/Archives":
             return KnownLocation(note: "App builds you archived for distribution. Keep the ones for versions you still support: they're needed to read crash reports.", verdict: .reviewFirst, createdBy: "Xcode")
         case "Library/Developer/Xcode/iOS DeviceSupport":
@@ -270,6 +280,9 @@ public enum KnownLocations {
             return KnownLocation(note: "Diagnostic logs from macOS and installed apps. Sectr leaves the system Library alone: macOS rotates these itself.", verdict: .keep, createdBy: "macOS and installed apps")
         case "/Library/Updates":
             return KnownLocation(note: "Software updates macOS has downloaded. macOS removes them when they're no longer needed.", verdict: .keep, createdBy: "macOS")
+        case "/Users/Deleted Users":
+            return KnownLocation(note: "Home folders macOS kept, as disk images, when someone's account was deleted. They may be the only copy of that person's files, so look inside (double-click one in Finder) before deciding.",
+                                 verdict: .reviewFirst, createdBy: "macOS")
         case "/Users/Shared":
             return KnownLocation(note: "A folder everyone who uses this Mac can reach. What's inside belongs to whoever put it there.", verdict: .reviewFirst, createdBy: "macOS")
         case "/private/var/vm", "/var/vm":
@@ -293,6 +306,10 @@ public enum KnownLocations {
         }
         if isInside("/System") {
             return KnownLocation(note: "Part of macOS itself, on the sealed system volume. It can't and shouldn't be removed.", verdict: .keep, createdBy: "macOS")
+        }
+        if path.hasPrefix("/Users/Deleted Users/") {
+            return KnownLocation(note: "The saved home folder of an account that was deleted, kept as a disk image. It may be the only copy of that person's files, so look inside before deciding.",
+                                 verdict: .reviewFirst, createdBy: "macOS")
         }
         if path.hasPrefix("/Applications/Install macOS "), path.hasSuffix(".app"), !path.dropFirst("/Applications/".count).contains("/") {
             return KnownLocation(note: "A macOS installer you downloaded. Once you've installed (or no longer need) that version it can go, and it can be downloaded again from Apple.",
