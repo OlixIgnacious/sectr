@@ -135,10 +135,10 @@ public struct DevBloatView: View {
         return HStack(alignment: .center, spacing: 26) {
             CategoryRing(segments: totals.map { (Double($0.bytes), categoryColor($0.category)) },
                          total: model.totalReclaimableBloatBytes)
-                .frame(width: 132, height: 132)
+                .frame(width: 120, height: 120)
                 .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Found in developer & AI space")
                         .font(.callout)
@@ -181,7 +181,7 @@ public struct DevBloatView: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(22)
+        .padding(18)
         .sectrGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous))
     }
 
@@ -229,9 +229,9 @@ public struct DevBloatView: View {
         }
         // Rows of up to three; a short last row stretches so the grid never ends with a hole.
         let rows = stride(from: 0, to: tiles.count, by: 3).map { Array(tiles[$0 ..< min($0 + 3, tiles.count)]) }
-        return VStack(spacing: 14) {
+        return VStack(spacing: 12) {
             ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, row in
-                HStack(alignment: .top, spacing: 14) {
+                HStack(alignment: .top, spacing: 12) {
                     ForEach(Array(row.enumerated()), id: \.element.0) { col, tile in
                         categoryTile(tile.0, items: tile.1, order: rowIndex * 3 + col)
                     }
@@ -251,7 +251,7 @@ public struct DevBloatView: View {
             selectedFilter = .all
             openCategory = category
         } label: {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Image(systemName: categorySymbol(category))
                         .font(.system(size: 17, weight: .semibold))
@@ -290,8 +290,8 @@ public struct DevBloatView: View {
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(16)
-            .frame(maxWidth: .infinity, minHeight: 170, alignment: .topLeading)
+            .padding(14)
+            .frame(maxWidth: .infinity, minHeight: 150, alignment: .topLeading)
             .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         }
         .buttonStyle(.plain)
