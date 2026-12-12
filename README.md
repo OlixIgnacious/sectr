@@ -44,6 +44,16 @@ Free for personal use. No accounts, no subscriptions, and nothing leaves your Ma
 <table>
   <tr>
     <td align="center" width="50%">
+      <strong>Overview</strong><br /><br />
+      <img src="assets/screenshots/overview.png" alt="The Overview: your disk as a ring, what is safe to clear, what needs a look, the change since the last scan and the biggest things on the disk" />
+    </td>
+    <td align="center" width="50%">
+      <strong>App uninstaller</strong><br /><br />
+      <img src="assets/screenshots/apps.png" alt="The Apps list, with each app's size, when it was last opened and the leftover files it keeps" />
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
       <strong>3D sunburst</strong><br /><br />
       <img src="assets/screenshots/storage-sunburst.png" alt="Sunburst view in 3D, colored by folder" />
     </td>

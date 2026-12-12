@@ -19,8 +19,9 @@ TOOLS="$ROOT/build/tools"
 OUT="$ROOT/assets/screenshots/hero.gif"
 MOV="$ROOT/build/hero-tour.mov"   # kept, so the GIF can be re-encoded without recording again
 mkdir -p "$ROOT/build"
-PREFS="$HOME/Library/Preferences/com.olixstudios.Sectr"
-saved_style=$(defaults read "$PREFS" sectr.chart.style 2>/dev/null || echo "Orbs")
+PLIST="$HOME/Library/Preferences/com.olixstudios.Sectr.plist"
+# Read with PlistBuddy: `defaults` is redirected to another container in some shells and silently reads nothing.
+saved_style=$(/usr/libexec/PlistBuddy -c "Print :sectr.chart.style" "$PLIST" 2>/dev/null || echo "Orbs")
 
 BUILD_FLAG="--build"
 [[ "${1:-}" == "--no-build" ]] && BUILD_FLAG=""
@@ -55,14 +56,15 @@ at() { "$TOOLS/sectr-pointer" "$1" $((WX + $2)) $((WY + $3)); }   # at ACTION X 
 at glide 1100 700           # park the pointer inside the window, away from the orbs
 sleep 2
 WIN=$("$TOOLS/sectr-window" "$PID" | head -1 | awk '{print $1}')
+rm -f "$MOV"               # screencapture refuses to overwrite an earlier recording
 screencapture -x -v -V 19 -C -l"$WIN" "$MOV" &
 REC=$!
 sleep 1.8                   # the orbs drifting
-at glide 860 234; sleep 2.2 # hover card on Users
-at doubleclick 860 234; sleep 2.6 # open Users: a single click selects, a double click opens
-at glide 760 424; sleep 1.6 # the centre orb: "Click to go back up"
-at click 760 424; sleep 2.2 # back to Macintosh HD
-at glideclick 1229 74; sleep 1.8   # chart style: 3D sunburst
+at glide 882 218; sleep 2.2 # hover card on Users
+at doubleclick 882 218; sleep 2.6 # open Users: a single click selects, a double click opens
+at glide 760 438; sleep 1.6 # the centre orb: "Click to go back up"
+at click 760 438; sleep 2.2 # back to Macintosh HD
+at glideclick 1116 74; sleep 1.8   # chart style: 3D sunburst
 at glide 905 330; sleep 3   # hover a wedge
 wait $REC
 
@@ -74,5 +76,8 @@ ffmpeg -v error -y -i "$MOV" -ss 0.3 -t 18.2 \
   "$OUT"
 echo "Saved assets/screenshots/hero.gif ($(du -h "$OUT" | awk '{print $1}'))"
 
-menu "$saved_style" || true
+# Quit first, then put the chart style back: a menu click can fail silently, and View ▸ chart style saves.
 kill "$PID" 2>/dev/null || true
+sleep 1
+/usr/libexec/PlistBuddy -c "Set :sectr.chart.style $saved_style" "$PLIST" 2>/dev/null || true
+killall cfprefsd 2>/dev/null || true
