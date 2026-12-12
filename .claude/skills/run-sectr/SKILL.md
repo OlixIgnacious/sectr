@@ -35,6 +35,8 @@ The test copy has the same bundle ID as the real app, so it reads and writes `~/
 - The window is not always 1280 × 800: it reopens at its saved size. `build/tools/sectr-window PID` prints one line per window (`id width height x y`; the main window first, the Settings window second). Convert a point read off a `-small.png` (1000 px wide) to a global point with `x = originX + smallX * width / 1000`, `y = originY + smallY * width / 1000`.
 - `shot.sh` captures the main window only, sheets included. For the Settings window use `screencapture -x -o -l<id>` with its id from `sectr-window`. Popovers and menus are separate windows that `-l` of the main window doesn't include; for a *private* look use `screencapture -x -R<x>,<y>,<w>,<h>` over the window (never publish a region capture).
 - Sheets and the Help menu are reachable with accessibility (`click menu item "Keyboard Shortcuts" of menu 1 of menu bar item "Help" of menu bar 1`); dismiss a sheet with `key code 53` (Esc) or `key code 36` (Return for the default button).
+- **The window can be missing until the app is in front.** A freshly launched test copy sometimes has no window (`sectr-window` prints nothing, System Events counts 0) until `set frontmost to true` is sent; the capture scripts now send it and wait for the window. Never click "Minimize" by index in the Window menu to test this (item 1 is Minimize).
+- `screencapture -v` refuses to overwrite an existing file: remove the old recording first (`capture-hero-gif.sh` does).
 - Animations: capture a mid-animation frame by sleeping ~0.4 s after the trigger, then a settled one after ~2.5 s.
 
 ## Light and layout audit
