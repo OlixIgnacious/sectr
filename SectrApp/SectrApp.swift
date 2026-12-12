@@ -59,11 +59,11 @@ struct SectrApp: App {
             }
             // The sections live in the sidebar; ⌘1… jump between them.
             CommandGroup(before: .sidebar) {
-                ForEach(Array(WorkspaceTab.visibleTabs.enumerated()), id: \.element) { index, tab in
+                ForEach(WorkspaceTab.visibleTabs, id: \.self) { tab in
                     Button(tab.rawValue) {
                         model.activeTab = tab
                     }
-                    .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: [.command])
+                    .keyboardShortcut(KeyEquivalent(tab.shortcutKey), modifiers: [.command])
                 }
                 Divider()
                 Button("Enclosing Folder") {
