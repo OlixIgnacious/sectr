@@ -74,7 +74,7 @@ struct SectrGlassContainer<Content: View>: View {
 /// The app's type scale and semantic colours, so sizes and meanings are chosen in one place.
 ///
 /// macOS has no Dynamic Type, and its built-in `.caption` and `.caption2` are both 10 pt, which is
-/// small for information people act on. `sectrCaption` is 11 pt.
+/// small for information people act on. `sectrCaption` is 12 pt (it was 11; the first-time-user review found 11 too small on glass).
 extension Font {
     /// The big number on an overview card.
     static let sectrDisplay = Font.system(size: 40, weight: .bold, design: .rounded)
@@ -84,7 +84,7 @@ extension Font {
     /// A size or delta in a row.
     static let sectrValue = Font.system(size: 15, weight: .semibold, design: .rounded)
     /// Secondary lines, badges and notes.
-    static let sectrCaption = Font.system(size: 11)
+    static let sectrCaption = Font.system(size: 12)
 }
 
 extension Color {
