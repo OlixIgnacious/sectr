@@ -96,7 +96,7 @@ private extension SIMD3 where Scalar == Float {
 // MARK: - SwiftUI
 
 /// The Storage tab's orb chart: the folder is a big orb whose coloured sectors are its children; each child
-/// also buds out as its own orb around it. Click an orb or a sector to open it; Esc or Up goes back.
+/// also buds out as its own orb around it. Click an orb to select it, double-click to open it; Esc or Cmd-Up goes back.
 struct OrbExplorerView: View {
     let tree: FileTree
     let zoomRoot: NodeRef
@@ -105,10 +105,14 @@ struct OrbExplorerView: View {
     let onSelect: (NodeRef) -> Void
     let onDrillDown: (NodeRef) -> Void
     let onStepUp: () -> Void
+    /// Esc: let go of the selection first, then step up. A click on the centre always steps up.
+    var onEscape: () -> Void = {}
     let onStage: (NodeRef) -> Void
     var onExplain: (NodeRef) -> Void = { _ in }
     /// Whether the folder has a parent to go back up to.
     var canStepUp = false
+    /// The item picked with a single click; it gets a ring.
+    var selectedRef: NodeRef? = nil
 
     var body: some View {
         let folder = OrbExplorerFolder.build(tree: tree, zoomRoot: zoomRoot, colorMode: colorMode, showLogicalSizes: showLogicalSizes)
@@ -119,13 +123,18 @@ struct OrbExplorerView: View {
                     guard let ref = item.ref else { return }
                     if item.isDirectory { onDrillDown(ref) } else { onSelect(ref) }
                 },
+                select: { item in
+                    if let ref = item.ref { onSelect(ref) }
+                },
                 stepUp: onStepUp,
+                escape: onEscape,
                 stage: onStage,
                 explain: onExplain,
                 reveal: { FileActions.revealInFinder(path: tree.fullDiskPath(for: $0)) },
                 copyPath: { FileActions.copyToPasteboard(tree.displayPath(for: $0)) }
             ),
-            canStepUp: canStepUp
+            canStepUp: canStepUp,
+            selectedRef: selectedRef
         )
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(folder.name), \(SizeFormatter.string(fromBytes: folder.size))")
@@ -142,8 +151,13 @@ struct OrbExplorerView: View {
 }
 
 struct OrbExplorerActions {
+    /// Double click, Zoom In: go into a folder.
     let open: (OrbExplorerItem) -> Void
+    /// Single click: pick the item without moving.
+    let select: (OrbExplorerItem) -> Void
     let stepUp: () -> Void
+    /// Esc: clear the selection first, then go up.
+    let escape: () -> Void
     let stage: (NodeRef) -> Void
     let explain: (NodeRef) -> Void
     let reveal: (NodeRef) -> Void
@@ -224,7 +238,7 @@ struct OrbHoverCard: View {
     private var hint: String? {
         if let hintOverride { return hintOverride }
         guard item.key != .others else { return nil }
-        return item.isDirectory ? "Click to open · Right-click: What Is This?" : "Right-click: What Is This?"
+        return item.isDirectory ? "Click to select · Double-click to open · Right-click: What Is This?" : "Click to select · Right-click: What Is This?"
     }
 }
 
@@ -237,12 +251,14 @@ private struct OrbExplorerRepresentable: NSViewRepresentable {
     let folder: OrbExplorerFolder
     let actions: OrbExplorerActions
     let canStepUp: Bool
+    let selectedRef: NodeRef?
 
     func makeNSView(context: Context) -> OrbExplorerNSView { OrbExplorerNSView() }
 
     func updateNSView(_ view: OrbExplorerNSView, context: Context) {
         view.actions = actions
         view.canStepUp = canStepUp
+        view.setSelection(selectedRef)
         view.show(folder)
     }
 
@@ -323,6 +339,9 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
 
     private let metalView = MTKView(frame: .zero, device: MTLCreateSystemDefaultDevice())
     private let labelLayer = CALayer()
+    /// A steady ring around the selected child orb.
+    private let ringLayer = CAShapeLayer()
+    private var selectedRef: NodeRef?
     private var renderer: OrbFieldRenderer?
     private var folder: OrbExplorerFolder?
     private var parent: StageOrb?
@@ -354,6 +373,16 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
         if let device = metalView.device { renderer = OrbFieldRenderer(device: device, pixelFormat: metalView.colorPixelFormat) }
         addSubview(metalView)
         layer?.addSublayer(labelLayer)
+        ringLayer.fillColor = nil
+        ringLayer.strokeColor = NSColor.white.cgColor
+        ringLayer.lineWidth = 2.5
+        ringLayer.shadowColor = NSColor.black.cgColor
+        ringLayer.shadowOpacity = 0.6
+        ringLayer.shadowRadius = 2
+        ringLayer.shadowOffset = .zero
+        ringLayer.isHidden = true
+        ringLayer.actions = ["path": NSNull(), "hidden": NSNull(), "position": NSNull()]
+        layer?.addSublayer(ringLayer)
         labelLayer.actions = ["sublayers": NSNull()]
         configureFrameRate(animating: true)
     }
@@ -363,6 +392,12 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
+
+    func setSelection(_ ref: NodeRef?) {
+        guard ref != selectedRef else { return }
+        selectedRef = ref
+        wake()
+    }
 
     func stop() {
         metalView.isPaused = true
@@ -549,12 +584,27 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
         refreshLabelText()
     }
 
+    /// The ring around the selected child orb, following it as it drifts.
+    private func placeRing() {
+        guard let selectedRef,
+              let orb = children.first(where: { $0.item?.ref == selectedRef && $0.delay <= 0 && $0.alpha > 0.3 }) else {
+            ringLayer.isHidden = true
+            return
+        }
+        let radius = CGFloat(orb.r) + 5
+        ringLayer.path = CGPath(ellipseIn: CGRect(x: CGFloat(orb.sx) - radius, y: CGFloat(orb.sy) - radius,
+                                                  width: radius * 2, height: radius * 2), transform: nil)
+        ringLayer.opacity = Float(min(1, orb.alpha))
+        ringLayer.isHidden = false
+    }
+
     /// Puts each label beside its orb where it touches no orb, no other label and stays in view: the side facing
     /// away from the parent first, then the others. The folder's own name sits in the middle of its orb.
     private func placeLabels() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
+        placeRing()
         let view = bounds.insetBy(dx: 4, dy: 4)
         let center = stageCenter
         var circles: [(CGPoint, CGFloat)] = []
@@ -716,7 +766,7 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
         let onSector = childOrb(at: lastPointer) == nil
         cardOnSector = onSector
         let override: String? = onSector
-            ? (canStepUp ? "Click to go back up · Click its orb to open" : "Click its orb to open · Right-click: What Is This?")
+            ? (canStepUp ? "Click to go back up · Double-click its orb to open" : "Click to select · Double-click its orb to open · Right-click: What Is This?")
             : nil
         let view = AnyView(OrbHoverCard(item: item, isSummary: folder?.isSummary ?? false, hintOverride: override))
         if let card {
@@ -808,7 +858,8 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
     override func mouseUp(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         if let index = childOrb(at: point), let item = item(at: index) {
-            actions?.open(item)
+            // One click picks the orb, a double click goes into it.
+            if event.clickCount == 2 { actions?.open(item) } else { actions?.select(item) }
         } else if isOnParent(point), canStepUp {
             hideCard()
             actions?.stepUp()                                             // the centre orb takes you back out
@@ -827,7 +878,7 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
     }
 
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 { actions?.stepUp() } else { super.keyDown(with: event) }   // Esc goes up
+        if event.keyCode == 53 { actions?.escape() } else { super.keyDown(with: event) }   // Esc goes up
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -908,6 +959,7 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
         configureFrameRate(animating: !everyone.allSatisfy(\.isSettled))
 
         var instances: [OrbFieldInstance] = []
+        let darkWindow = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         func add(_ orb: StageOrb) {
             guard orb.delay <= 0 else { return }
             let isParent = orb.role == .parent
@@ -931,7 +983,8 @@ final class OrbExplorerNSView: NSView, MTKViewDelegate {
             } else {
                 instance.tint = orb.item?.color
                 let isHot = hot == orb.index && orb.role == .child
-                instance.tintAmount = isHot ? 0.85 : 0.6
+                // On a light window the tint has to carry more, or the orbs wash into the sky.
+                instance.tintAmount = darkWindow ? (isHot ? 0.85 : 0.6) : (isHot ? 0.97 : 0.88)
                 if hot >= 0 && !isHot && orb.role == .child { instance.alpha *= 0.45 }
             }
             instances.append(instance)

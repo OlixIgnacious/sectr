@@ -4,7 +4,8 @@
 #
 #   scripts/capture-hero-gif.sh [--no-build]
 #
-# The tour: the orbs drifting, the hover card on Users, opening Users, clicking the centre orb to come back,
+# The tour: the orbs drifting, the hover card on Users, double-clicking Users to open it (a single click only
+# selects), clicking the centre orb to come back,
 # then switching to the 3D sunburst and hovering a wedge. It moves the real pointer for about 20 seconds,
 # so leave the mouse alone while it runs.
 #
@@ -24,7 +25,7 @@ saved_style=$(defaults read "$PREFS" sectr.chart.style 2>/dev/null || echo "Orbs
 BUILD_FLAG="--build"
 [[ "${1:-}" == "--no-build" ]] && BUILD_FLAG=""
 
-"$RUN" $BUILD_FLAG -- --demo -SectrSkyHour 22 -sectr.appearance.snow NO -sectr.itemList.visible NO >/dev/null
+"$RUN" $BUILD_FLAG -- --demo -SectrSkyHour 22 -sectr.appearance.mode Dark -sectr.appearance.snow NO -sectr.itemList.visible NO >/dev/null
 PID=$(ps -axo pid=,command= | grep "build/Sectr (test).app/Contents/MacOS" | grep -v grep | awk '{print $1}' | head -1)
 ax() {   # ax LINE…: run AppleScript lines against Sectr's process
   local args=(-e "tell application \"System Events\" to tell (first process whose unix id is $PID)") line
@@ -58,7 +59,7 @@ screencapture -x -v -V 19 -C -l"$WIN" "$MOV" &
 REC=$!
 sleep 1.8                   # the orbs drifting
 at glide 860 234; sleep 2.2 # hover card on Users
-at click 860 234; sleep 2.6 # open Users
+at doubleclick 860 234; sleep 2.6 # open Users: a single click selects, a double click opens
 at glide 760 424; sleep 1.6 # the centre orb: "Click to go back up"
 at click 760 424; sleep 2.2 # back to Macintosh HD
 at glideclick 1229 74; sleep 1.8   # chart style: 3D sunburst

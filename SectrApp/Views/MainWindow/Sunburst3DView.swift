@@ -6,7 +6,7 @@ import simd
 
 /// The Sunburst chart in 3D: each wedge is an extruded block, rings step down from a raised hub like a
 /// tiered cake, bigger shares stand taller, and the whole thing turns slowly. Hover lifts a wedge, a click
-/// opens it, a click on the hub goes back up. Uses the same `SunburstLayout` as the flat chart did.
+/// selects it, a double click opens it, a click on the hub goes back up. Uses the same `SunburstLayout` as the flat chart did.
 struct Sunburst3DView: View {
     let tree: FileTree
     let zoomRoot: NodeRef
@@ -15,9 +15,13 @@ struct Sunburst3DView: View {
     let onSelect: (NodeRef) -> Void
     let onDrillDown: (NodeRef) -> Void
     let onStepUp: () -> Void
+    /// Esc: let go of the selection first, then step up. A click on the centre always steps up.
+    var onEscape: () -> Void = {}
     let onStage: (NodeRef) -> Void
     var onExplain: (NodeRef) -> Void = { _ in }
     var canStepUp = false
+    /// The item picked with a single click; its wedge stays raised.
+    var selectedRef: NodeRef? = nil
 
     @State private var hovered: SunburstWedge?
     @State private var hoveredColor: Color = .gray
@@ -33,6 +37,7 @@ struct Sunburst3DView: View {
             title: title,
             total: total,
             canStepUp: canStepUp,
+            selectedRef: selectedRef,
             actions: Sunburst3DActions(
                 hover: { wedge, color in
                     hovered = wedge
@@ -42,7 +47,11 @@ struct Sunburst3DView: View {
                     guard let ref = wedge.ref else { return }
                     if wedge.isDirectory { onDrillDown(ref) } else { onSelect(ref) }
                 },
+                select: { wedge in
+                    if let ref = wedge.ref { onSelect(ref) }
+                },
                 stepUp: onStepUp,
+                escape: onEscape,
                 stage: onStage,
                 explain: onExplain,
                 reveal: { FileActions.revealInFinder(path: tree.fullDiskPath(for: $0)) },
@@ -141,7 +150,7 @@ struct Sunburst3DView: View {
             Text("\(SizeFormatter.string(fromBytes: wedge.size)) · \(share < 0.01 ? "< 1" : "\(Int((share * 100).rounded()))") % of this folder")
                 .font(.callout.monospacedDigit())
             if hintsSeen < 30 {
-                Text(wedge.isDirectory ? "Click to open · Right-click: What Is This?" : "Right-click: What Is This?")
+                Text(wedge.isDirectory ? "Click to select · Double-click to open · Right-click: What Is This?" : "Click to select · Right-click: What Is This?")
                     .font(.sectrCaption)
                     .foregroundStyle(.secondary)
                     .onAppear { hintsSeen += 1 }
@@ -158,8 +167,13 @@ struct Sunburst3DView: View {
 struct Sunburst3DActions {
     /// The wedge under the pointer, and its colour as drawn (linear RGB).
     let hover: (SunburstWedge?, SIMD3<Float>?) -> Void
+    /// Double click, Zoom In: go into a folder.
     let open: (SunburstWedge) -> Void
+    /// Single click: pick the wedge without moving.
+    let select: (SunburstWedge) -> Void
     let stepUp: () -> Void
+    /// Esc: clear the selection first, then go up.
+    let escape: () -> Void
     let stage: (NodeRef) -> Void
     let explain: (NodeRef) -> Void
     let reveal: (NodeRef) -> Void
@@ -172,6 +186,7 @@ private struct Sunburst3DRepresentable: NSViewRepresentable {
     let title: String
     let total: String
     let canStepUp: Bool
+    let selectedRef: NodeRef?
     let actions: Sunburst3DActions
 
     func makeNSView(context: Context) -> Sunburst3DNSView { Sunburst3DNSView() }
@@ -179,6 +194,7 @@ private struct Sunburst3DRepresentable: NSViewRepresentable {
     func updateNSView(_ view: Sunburst3DNSView, context: Context) {
         view.actions = actions
         view.canStepUp = canStepUp
+        view.setSelection(selectedRef)
         view.show(layout, title: title, total: total)
     }
 
@@ -201,7 +217,9 @@ private struct SunburstUniforms {
     var hovered: Float
     var lift: Float
     var dark: Float
-    var pad0: Float = 0, pad1: Float = 0, pad2: Float = 0
+    /// Index of the selected wedge, or -1.
+    var selected: Float = -1
+    var pad1: Float = 0, pad2: Float = 0
 }
 
 /// Shape of the cake, in world units (the outer edge has radius 1).
@@ -325,6 +343,8 @@ final class Sunburst3DNSView: NSView, MTKViewDelegate {
     private var rotation: Float = -0.35
     private var rise: Float = 0
     private var hovered = -1
+    private var selectedRef: NodeRef?
+    private var selectedIndex = -1
     private var hoverWedge = -1
     private var lift: Float = 0
     private var trackingArea: NSTrackingArea?
@@ -386,6 +406,17 @@ final class Sunburst3DNSView: NSView, MTKViewDelegate {
         metalView.delegate = nil
     }
 
+    func setSelection(_ ref: NodeRef?) {
+        guard ref != selectedRef else { return }
+        selectedRef = ref
+        refreshSelectedIndex()
+        wake()
+    }
+
+    private func refreshSelectedIndex() {
+        selectedIndex = selectedRef.flatMap { ref in wedges.firstIndex { $0.ref == ref } } ?? -1
+    }
+
     func show(_ layout: SunburstLayout, title: String, total: String) {
         if (title, total) != titleText {
             titleText = (title, total)
@@ -401,6 +432,7 @@ final class Sunburst3DNSView: NSView, MTKViewDelegate {
         let built = Cake.build(layout)
         wedges = built.wedges
         wedgeColors = built.colors
+        refreshSelectedIndex()
         vertexCount = built.vertices.count
         vertexBuffer = built.vertices.withUnsafeBytes { bytes in
             metalView.device?.makeBuffer(bytes: bytes.baseAddress!, length: max(bytes.count, 16), options: .storageModeShared)
@@ -577,12 +609,13 @@ final class Sunburst3DNSView: NSView, MTKViewDelegate {
         if hit == -2 {
             if canStepUp { actions?.stepUp() }
         } else if hit >= 0 {
-            actions?.open(wedges[hit])
+            // One click picks the wedge, a double click goes into it.
+            if event.clickCount == 2 { actions?.open(wedges[hit]) } else { actions?.select(wedges[hit]) }
         }
     }
 
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 { actions?.stepUp() } else { super.keyDown(with: event) }   // Esc goes up
+        if event.keyCode == 53 { actions?.escape() } else { super.keyDown(with: event) }   // Esc goes up
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -665,7 +698,7 @@ final class Sunburst3DNSView: NSView, MTKViewDelegate {
 
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         var u = SunburstUniforms(viewProjection: viewProjection(size: bounds.size), rotation: rotation, rise: rise,
-                                 hovered: Float(hoverWedge), lift: lift, dark: dark ? 1 : 0)
+                                 hovered: Float(hoverWedge), lift: lift, dark: dark ? 1 : 0, selected: Float(selectedIndex))
         guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { return }
         encoder.setRenderPipelineState(pipeline)
         encoder.setDepthStencilState(depthState)
@@ -684,7 +717,7 @@ final class Sunburst3DNSView: NSView, MTKViewDelegate {
     using namespace metal;
 
     struct V { float4 position; float4 normal; float4 color; };
-    struct U { float4x4 viewProjection; float rotation; float rise; float hovered; float lift; float dark; float p0; float p1; float p2; };
+    struct U { float4x4 viewProjection; float rotation; float rise; float hovered; float lift; float dark; float selected; float p1; float p2; };
     struct Out { float4 position [[position]]; float3 normal; float3 color; float hot; float height; };
 
     vertex Out cakeVertex(uint id [[vertex_id]], const device V *vertices [[buffer(0)]], constant U &u [[buffer(1)]]) {
@@ -692,7 +725,8 @@ final class Sunburst3DNSView: NSView, MTKViewDelegate {
         float3 p = v.position.xyz;
         p.z *= u.rise;
         float hot = (v.position.w == u.hovered && u.hovered >= 0.0) ? 1.0 : 0.0;
-        p.z += hot * u.lift;
+        float chosen = (v.position.w == u.selected && u.selected >= 0.0) ? 1.0 : 0.0;
+        p.z += hot * u.lift + chosen * 0.03;
         float c = cos(u.rotation), s = sin(u.rotation);
         float3 q = float3(p.x * c - p.y * s, p.x * s + p.y * c, p.z);
         float3 n = v.normal.xyz;
@@ -701,7 +735,7 @@ final class Sunburst3DNSView: NSView, MTKViewDelegate {
         o.position = u.viewProjection * float4(q, 1.0);
         o.normal = nn;
         o.color = v.color.rgb;
-        o.hot = hot;
+        o.hot = max(hot, chosen * 0.8);
         o.height = p.z;
         return o;
     }

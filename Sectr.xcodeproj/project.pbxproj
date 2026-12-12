@@ -7,6 +7,14 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		AA0000020000000000000021 /* CountUpText.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000021 /* CountUpText.swift */; };
+		AA0000010000000000000021 /* CountUpText.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000021 /* CountUpText.swift */; };
+		AA0000020000000000000020 /* IntroAndHelpSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000020 /* IntroAndHelpSheets.swift */; };
+		AA0000010000000000000020 /* IntroAndHelpSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000020 /* IntroAndHelpSheets.swift */; };
+		AA000002000000000000001F /* InspectorPanelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000001F /* InspectorPanelView.swift */; };
+		AA000001000000000000001F /* InspectorPanelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000001F /* InspectorPanelView.swift */; };
+		AA000002000000000000001E /* ChartLegendView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000001E /* ChartLegendView.swift */; };
+		AA000001000000000000001E /* ChartLegendView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000001E /* ChartLegendView.swift */; };
 		AA0000010000000000000001 /* SectrApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000001 /* SectrApp.swift */; };
 		AA0000010000000000000002 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000002 /* AppModel.swift */; };
 		AA0000010000000000000003 /* MenuBarMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000003 /* MenuBarMonitor.swift */; };
@@ -62,6 +70,10 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		BB0000010000000000000021 /* CountUpText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CountUpText.swift; sourceTree = "<group>"; };
+		BB0000010000000000000020 /* IntroAndHelpSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IntroAndHelpSheets.swift; sourceTree = "<group>"; };
+		BB000001000000000000001F /* InspectorPanelView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InspectorPanelView.swift; sourceTree = "<group>"; };
+		BB000001000000000000001E /* ChartLegendView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChartLegendView.swift; sourceTree = "<group>"; };
 		BB0000010000000000000000 /* Sectr.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Sectr.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		BB0000010000000000000001 /* SectrApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SectrApp.swift; sourceTree = "<group>"; };
 		BB0000010000000000000002 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
@@ -234,6 +246,10 @@
 				BB000001000000000000000D /* SnapshotDiffView.swift */,
 				BB000001000000000000000E /* DevBloatView.swift */,
 				BB000001000000000000000F /* CloudSourcesView.swift */,
+				BB000001000000000000001E /* ChartLegendView.swift */,
+				BB000001000000000000001F /* InspectorPanelView.swift */,
+				BB0000010000000000000020 /* IntroAndHelpSheets.swift */,
+				BB0000010000000000000021 /* CountUpText.swift */,
 			);
 			path = MainWindow;
 			sourceTree = "<group>";
@@ -369,6 +385,10 @@
 				AA000001000000000000000D /* DevBloatView.swift in Sources */,
 				AA000001000000000000000E /* CloudSourcesView.swift in Sources */,
 				AA000001000000000000000F /* SecurityScopedBookmarks.swift in Sources */,
+				AA000001000000000000001E /* ChartLegendView.swift in Sources */,
+				AA000001000000000000001F /* InspectorPanelView.swift in Sources */,
+				AA0000010000000000000020 /* IntroAndHelpSheets.swift in Sources */,
+				AA0000010000000000000021 /* CountUpText.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -400,6 +420,10 @@
 				AA000002000000000000000D /* DevBloatView.swift in Sources */,
 				AA000002000000000000000E /* CloudSourcesView.swift in Sources */,
 				AA000002000000000000000F /* SecurityScopedBookmarks.swift in Sources */,
+				AA000002000000000000001E /* ChartLegendView.swift in Sources */,
+				AA000002000000000000001F /* InspectorPanelView.swift in Sources */,
+				AA0000020000000000000020 /* IntroAndHelpSheets.swift in Sources */,
+				AA0000020000000000000021 /* CountUpText.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
