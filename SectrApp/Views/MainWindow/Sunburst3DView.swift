@@ -486,7 +486,9 @@ final class Sunburst3DNSView: NSView, MTKViewDelegate {
     }
 
     private func placeTitle() {
-        let top = project(SIMD3(0, 0, 0))     // the middle of the hole, on the floor
+        // The middle of the hole as the eye sees it: the near wall of the innermost ring hides the floor, and the
+        // far wall hides the top of the opening, so the visible patch of sky sits about halfway up the wall.
+        let top = project(SIMD3(0, 0, Cake.height(depth: 0) * 0.5))
         let width: CGFloat = 150, height: CGFloat = 36
         let frame = CGRect(x: top.x - width / 2, y: top.y - height / 2, width: width, height: height).integral
         if titleField.frame != frame { titleField.frame = frame }
